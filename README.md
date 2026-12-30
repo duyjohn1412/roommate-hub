@@ -1,38 +1,44 @@
 # Roommate Hub
 
-> **Live together. Split fairly. Stay harmonious.**
+> **Live Together. Share Better.**
 
-An AI-powered student living platform built for **Cosmo Hacks (Tech for Student & Community Life)**. Roommate Hub helps students living in university dormitories and shared rentals eliminate everyday friction around bills, chores, and communication.
+A global-first mobile shared-living platform for university and college students worldwide — including dormitories, shared apartments, and rented accommodation. Built for **Cosmo Hacks (Tech for Student & Community Life)**.
+
+> **Version 2.0 (Global-First):** This specification supersedes the earlier Vietnam/VietQR-oriented v1.0 draft. It removes country-specific payment rails (VietQR/bank gateways) and focuses on universal multi-currency tracking, photo-based chore accountability without approval bottlenecks, AI-assisted receipt extraction, and automated unpaid payment reminders.
 
 ---
 
-## Problem
+## Core Problems
 
-Living with roommates often turns small recurring issues into ongoing conflict:
-- **Unfair shared expenses:** Splitting electricity, water, and grocery bills when roommates travel home or move in/out mid-month, with scattered receipts and unclear repayment status.
-- **Unclear chores & schedules:** Forgotten cleaning duties, difficult shift swaps during exams, and noise disturbances when someone is sleeping or studying.
-- **Awkward communication:** Hesitating to remind roommates about chores, noise, or pending bills directly in group chats.
+Shared student living turns small daily tasks into recurring friction:
+- **Unclear household responsibilities:** Tasks are forgotten or pushed onto one person.
+- **No reliable task history:** Roommates cannot see what was completed and when.
+- **Manual expense splitting:** Splitting shared bills takes time and is prone to rounding or calculation errors.
+- **Unclear payment status:** People repeatedly have to ask who has paid.
 
-## Core Features (P0)
+## Core Modules
 
 ### 1. Room Hub
-- **Room Onboarding:** Create or join a room via invite code or QR code, with optional owner approval and support for both dorms and shared student rentals (`room_type`).
-- **Smart Chores:** Create, assign, rotate, and complete household chores, plus peer-approved **chore swap requests**.
-- **Live Room Status:** Share real-time availability (`Available`, `Studying`, `Sleeping`, `Quiet Please`, `Away`) with optional expiration timers. `Away` dates connect cleanly with stay/absence tracking for fair utility splits.
+- Create a room with a name, optional description, default **ISO 4217 currency**, **timezone**, and invite code/link.
+- Join an existing room via invite code or link with `owner` / `member` roles.
+- View room members, shared house rules, home summary (pending chores, expenses, recent activity), and optional personal room status (`Available`, `Studying`, `Sleeping`, `Away`, `Do Not Disturb`).
 
-### 2. Anonymous Reminder + AI Tone Rewriter
-- Select a topic (noise, cleaning, shared supplies, payments, or other) and write a quick note.
-- AI rewrites blunt or frustrated phrasing into a short (1–2 sentence), polite, neutral message that the sender must **review and approve** before sending.
-- Recipients never see the sender's identity, while `sender_id` is stored strictly server-side for rate limiting, moderation, and abuse prevention.
+### 2. Smart Chores
+- Create and assign tasks (manual, rotation, or recurring schedules) with due dates, optional checklists, and completion instructions.
+- Clear state model: `Assigned` → `In Progress` → `Completed` / `Overdue`.
+- **Photo-based completion (no approval required):** The assignee must upload a completion photo to private storage. Once the upload succeeds, the backend records `chore_evidence` and atomically transitions the chore to `Completed` — no roommate approval step is required. *(Photos are stored as user-submitted evidence, not automated cleaning-quality verification.)*
 
 ### 3. Smart Split
-- **AI Receipt Scanner:** Snap or upload a receipt photo to extract merchant, date, line items, and totals using Gemini Vision with **Zod schema validation** and a mandatory human-in-the-loop **Review** screen (`needs_review` flag for blurry or mismatched totals).
-- **Fair Split Engine:** Category-based splitting rules (`FIXED`, `UTILITY`, `SHARED`, `PERSONAL`, `CUSTOM`). Utility bills are prorated by actual days stayed:
-  ```text
-  Share_i = Total * Days_i / sum(Days_j)
-  ```
-  Calculated using integer currency units and Largest Remainder rounding so allocations always reconcile to the exact total.
-- **VietQR / EMVCo Bank QR:** Generate per-member transfer QR codes containing bank, account, amount, and reference note, paired with transparent manual payment confirmation (`Pending` by default).
+- **AI Receipt Extraction:** Capture or select a receipt photo; Gemini multimodal API extracts merchant, transaction date, ISO currency code, line items, subtotal/tax/discounts, and total into validated JSON. Users must review and edit extracted values (uncertainty and missing fields are surfaced rather than silently guessed).
+- **Participant Selection & Deterministic Splits:** Select exactly which roommates participated in an expense. All allocations are calculated server-side using **integer minor-unit amounts** (currency-aware per ISO 4217, e.g., `JPY` vs `USD`):
+  - **P0:** Equal split (with deterministic minor-unit remainder distribution so shares always sum to the total) and Custom fixed-amount split.
+  - **P1:** Percentage split and Item-based split.
+- **Manual Payment Tracking (No Gateway in MVP):** Each participant has an individual payment status and can tap **Mark as Paid** after transferring money externally. All status changes are logged in an audit trail (`payment_confirmations`). No VietQR, bank integration, or payment gateway is included in the MVP.
+
+### 4. Notifications & Activity
+- Timezone-aware, rate-capped notifications for assigned chores, upcoming deadlines, completed chores, new expenses, room joins, and **automated overdue payment reminders**.
+- Overdue reminders target **only unpaid participants** after the configured due time and stop immediately once marked as paid.
+- Room-wide `activity_logs` timeline tracking meaningful room, chore, expense, and payment events.
 
 ---
 
@@ -40,24 +46,43 @@ Living with roommates often turns small recurring issues into ongoing conflict:
 
 | Layer | Technology |
 | --- | --- |
-| Mobile-First Client | Expo + React Native + TypeScript + NativeWind |
-| State & Data Fetching | TanStack Query + Zustand |
-| Backend & Realtime | Supabase (Auth, PostgreSQL + RLS, Private Storage, Edge Functions, Realtime) |
-| AI Gateway | Gemini API (Vision OCR + Tone Rewriter) |
-| Validation | Zod |
-| Payments | VietQR-compatible EMVCo bank transfer QR |
+| Mobile Client | Expo + React Native + TypeScript |
+| Backend & Database | Supabase (Auth, PostgreSQL + RLS, Private Storage, Realtime, Edge Functions, Scheduled Jobs/Cron) |
+| AI Extraction | Gemini multimodal API (behind server-side Edge Functions) |
+| Client State | TanStack Query (+ Zustand only where needed) |
+| Validation | Zod + deterministic server-side business rules |
+
+## Database Overview
+
+Core room-scoped schema (with unique constraints, foreign keys, and transactional server-side functions):
+
+| Table | Purpose |
+| --- | --- |
+| `profiles` | User profile (`display_name`, `avatar_url`, `locale`) |
+| `rooms` | Room workspace (`name`, `owner_id`, `default_currency`, `timezone`, `invite_code`) |
+| `room_members` | Membership, role, join timestamp, and status |
+| `room_settings` | Reminder preferences and chore settings |
+| `chores` | Task definitions and recurrence rules |
+| `chore_assignments` | Assignees, deadlines, statuses, and completion timestamps |
+| `chore_evidence` | Private storage path, uploader, and upload timestamp |
+| `expenses` | Expense header (`paid_by`, `currency_code`, `total_minor`, `due_at`) |
+| `expense_items` | Extracted/edited line items (`unit_price_minor`, `line_total_minor`) |
+| `expense_participants` | Per-member share (`share_minor`) and `payment_status` |
+| `payment_confirmations` | Audit trail for manual payment status updates |
+| `notifications` | In-app alerts and scheduled reminder records |
+| `activity_logs` | Room-wide event timeline |
 
 ## Security & Integrity Principles
 
-- **Integer currency:** All monetary amounts are stored as integers (no floating-point arithmetic).
-- **Backend-authoritative math:** The client never computes final allocations; Edge Functions calculate and persist splits inside transactions with a `split_snapshot`.
-- **Room isolation & anonymity:** Every room-scoped table enforces membership via PostgreSQL Row Level Security (RLS), and `sender_id` is never exposed to clients on anonymous reminders.
-- **Private receipt storage:** Receipt images live in private storage accessed via short-lived signed URLs.
-- **Prompt-injection defense:** Receipt text/images are treated strictly as untrusted data; AI outputs are validated with Zod before user confirmation.
+- **Row Level Security (RLS):** Enabled on all room-scoped tables; membership and roles verified on every server-side mutation.
+- **Private Storage:** Receipts and chore evidence photos live in private buckets accessed via short-lived signed URLs, with file type, size, and ownership validation.
+- **Server-side authority:** AI API keys and privileged Supabase keys stay strictly server-side; client-submitted totals and split allocations are never trusted blindly.
+- **Currency-safe math:** All monetary values are stored as integer minor units using ISO 4217 currency codes — never floating point.
+- **Auditability:** Payment status updates and chore completion evidence events are recorded for transparency.
 
 ## Getting Started
 
-> This repository is initialized at the start of our **Cosmo Hacks** build window. Full application code, Supabase migrations, Edge Functions, and setup instructions will be added here with incremental commits.
+> This repository is initialized at the start of our **Cosmo Hacks** build window. Application code, Supabase migrations, Edge Functions, tests, and setup instructions will be committed incrementally here.
 
 ### Collaborating
 
@@ -66,8 +91,8 @@ Living with roommates often turns small recurring issues into ongoing conflict:
    git clone https://github.com/duyjohn1412/roommate-hub.git
    cd roommate-hub
    ```
-2. Create a feature branch, commit changes incrementally, and never commit `.env` files or API secrets.
-3. All prior work and external libraries used during Cosmo Hacks will be documented transparently here.
+2. Work on feature branches, commit incrementally, and never commit `.env` files or API secrets.
+3. All external libraries and AI tools used during Cosmo Hacks will be documented transparently.
 
 ## License
 
