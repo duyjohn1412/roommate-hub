@@ -1,0 +1,42 @@
+{
+  "expo": {
+    "name": "Roommate Hub",
+    "slug": "roommate-hub",
+    "scheme": "roommatehub",
+    "version": "2.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "light",
+    "ios": {
+      "supportsTablet": true,
+      "infoPlist": {
+        "NSCameraUsageDescription": "Roommate Hub uses the camera to capture chore completion evidence photos and receipts for AI expense extraction.",
+        "NSPhotoLibraryUsageDescription": "Roommate Hub accesses your photo library so you can upload chore completion photos and shared expense receipts."
+      }
+    },
+    "android": {
+      "adaptiveIcon": {
+        "backgroundColor": "#E6F4FE",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false,
+      "permissions": [
+        "android.permission.CAMERA"
+      ]
+    },
+    "plugins": [
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Roommate Hub accesses your photos to upload chore completion evidence and expense receipts.",
+          "cameraPermission": "Roommate Hub uses the camera to take chore completion photos and scan receipts."
+        }
+      ]
+    ],
+    "web": {
+      "favicon": "./assets/favicon.png"
+    }
+  }
+}
