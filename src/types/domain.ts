@@ -220,6 +220,15 @@ export interface ReceiptExtractionResult {
   previewUrl: string | null;
 }
 
+export interface ChatMessage {
+  id: string;
+  roomId: string;
+  senderId: string;
+  body: string;
+  readBy: string[];
+  createdAt: string;
+}
+
 export interface RoomSnapshot {
   room: Room;
   settings: RoomSettings;
@@ -229,4 +238,5 @@ export interface RoomSnapshot {
   expenses: Expense[];
   notifications: NotificationRecord[];
   activityLogs: ActivityLog[];
+  chatMessages: ChatMessage[];
 }

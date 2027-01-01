@@ -31,6 +31,7 @@ import {
 import { validateAndBuildCustomSplit } from '../domain/splitEngine';
 import type {
   ActivityLog,
+  ChatMessage,
   Chore,
   ChoreAssignment,
   Expense,
@@ -273,6 +274,7 @@ export const firebaseRepository: RoommateRepository = {
       expensesSnap,
       notifsSnap,
       logsSnap,
+      messagesSnap,
     ] = await Promise.all([
       getDocs(collection(db, 'rooms', roomId, 'members')),
       getDocs(collection(db, 'rooms', roomId, 'chores')),
@@ -290,6 +292,12 @@ export const firebaseRepository: RoommateRepository = {
         query(
           collection(db, 'rooms', roomId, 'activityLogs'),
           orderBy('createdAt', 'desc'),
+        ),
+      ),
+      getDocs(
+        query(
+          collection(db, 'rooms', roomId, 'messages'),
+          orderBy('createdAt', 'asc'),
         ),
       ),
     ]);
@@ -413,6 +421,18 @@ export const firebaseRepository: RoommateRepository = {
       };
     });
 
+    const chatMessages: ChatMessage[] = messagesSnap.docs.map((snap) => {
+      const d = snap.data();
+      return {
+        id: snap.id,
+        roomId,
+        senderId: String(d.senderId),
+        body: String(d.body),
+        readBy: Array.isArray(d.readBy) ? d.readBy.map(String) : [],
+        createdAt: String(d.createdAt ?? nowIso),
+      };
+    });
+
     return {
       room,
       settings,
@@ -422,6 +442,7 @@ export const firebaseRepository: RoommateRepository = {
       expenses,
       notifications,
       activityLogs,
+      chatMessages,
     };
   },
 
@@ -450,6 +471,7 @@ export const firebaseRepository: RoommateRepository = {
         trigger,
         () => {},
       ),
+      onSnapshot(collection(db, 'rooms', roomId, 'messages'), trigger, () => {}),
     ];
 
     return () => {
@@ -1294,5 +1316,36 @@ export const firebaseRepository: RoommateRepository = {
     }
 
     return { choresMarkedOverdue, choresDueSoonAlerted, remindersSent };
+  },
+
+  async sendChatMessage(roomId: string, senderId: string, body: string): Promise<void> {
+    const trimmed = body.trim();
+    if (!trimmed) return;
+    const db = getFirestoreDb();
+    const msgId = makeId('msg');
+    await setDoc(doc(db, 'rooms', roomId, 'messages', msgId), {
+      id: msgId,
+      roomId,
+      senderId,
+      body: trimmed,
+      readBy: [senderId],
+      createdAt: new Date().toISOString(),
+    });
+  },
+
+  async markChatMessagesRead(roomId: string, userId: string): Promise<void> {
+    const db = getFirestoreDb();
+    const snap = await getDocs(collection(db, 'rooms', roomId, 'messages'));
+    const batch = writeBatch(db);
+    let count = 0;
+    for (const msgDoc of snap.docs) {
+      const d = msgDoc.data();
+      const readBy = Array.isArray(d.readBy) ? d.readBy.map(String) : [];
+      if (!readBy.includes(userId)) {
+        batch.update(msgDoc.ref, { readBy: [...readBy, userId] });
+        count += 1;
+      }
+    }
+    if (count > 0) await batch.commit();
   },
 };

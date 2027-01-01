@@ -293,87 +293,98 @@ export function RoomOnboardingScreen() {
             {step === 'step1_profile' ? (
               <View>
                 <OnboardingTitle
-                  icon="person-outline"
+                  centered
+                  icon="person"
                   iconBg={welcomeColors.lightTeal}
-                  iconColor={welcomeColors.teal}
+                  iconColor="#128A78"
                   title="Let's get to know you!"
                   subtitle="Tell us a little about yourself to personalize your shared living experience."
                 />
 
-                <FormField
-                  label="Full name"
-                  required
-                  placeholder="Enter your name"
-                  value={profile.fullName}
-                  onChangeText={(txt) => {
-                    setProfile((p) => ({ ...p, fullName: txt }));
-                    if (nameError) setNameError(null);
-                  }}
-                  autoCapitalize="words"
-                  error={nameError}
-                />
+                <View style={styles.formCard}>
+                  <Text style={styles.formCardTitle}>
+                    Your personal information
+                  </Text>
 
-                <AgeRangeSelector
-                  value={profile.ageRange}
-                  onChange={(ageRange) => {
-                    setProfile((p) => ({ ...p, ageRange }));
-                    if (ageError) setAgeError(null);
-                  }}
-                  error={ageError}
-                />
+                  <FormField
+                    label="Full name"
+                    required
+                    leftIcon="person-outline"
+                    placeholder="Enter your name"
+                    value={profile.fullName}
+                    onChangeText={(txt) => {
+                      setProfile((p) => ({ ...p, fullName: txt }));
+                      if (nameError) setNameError(null);
+                    }}
+                    autoCapitalize="words"
+                    error={nameError}
+                  />
 
-                <SearchableCountrySelector
-                  value={profile.residenceCountry}
-                  onChange={(residenceCountry) =>
-                    setProfile((p) => ({ ...p, residenceCountry }))
-                  }
-                />
+                  <AgeRangeSelector
+                    value={profile.ageRange}
+                    onChange={(ageRange) => {
+                      setProfile((p) => ({ ...p, ageRange }));
+                      if (ageError) setAgeError(null);
+                    }}
+                    error={ageError}
+                  />
 
-                <LanguageSelector
-                  value={profile.preferredLanguage}
-                  onChange={(preferredLanguage) =>
-                    setProfile((p) => ({ ...p, preferredLanguage }))
-                  }
-                />
+                  <SearchableCountrySelector
+                    value={profile.residenceCountry}
+                    onChange={(residenceCountry) =>
+                      setProfile((p) => ({ ...p, residenceCountry }))
+                    }
+                  />
 
-                <FormField
-                  label="Password"
-                  required
-                  placeholder="Enter your password (min 6 characters)"
-                  value={password}
-                  onChangeText={(txt) => {
-                    setPassword(txt);
-                    if (passwordError) setPasswordError(null);
-                  }}
-                  secureTextEntry
-                  autoCapitalize="none"
-                  error={passwordError}
-                />
+                  <LanguageSelector
+                    value={profile.preferredLanguage}
+                    onChange={(preferredLanguage) =>
+                      setProfile((p) => ({ ...p, preferredLanguage }))
+                    }
+                  />
 
-                <FormField
-                  label="Confirm password"
-                  required
-                  placeholder="Re-enter your password"
-                  value={confirmPassword}
-                  onChangeText={(txt) => {
-                    setConfirmPassword(txt);
-                    if (confirmPasswordError) setConfirmPasswordError(null);
-                  }}
-                  secureTextEntry
-                  autoCapitalize="none"
-                  error={confirmPasswordError}
-                />
+                  <FormField
+                    label="Password"
+                    required
+                    leftIcon="lock-closed-outline"
+                    placeholder="Enter your password (min 6 characters)"
+                    value={password}
+                    onChangeText={(txt) => {
+                      setPassword(txt);
+                      if (passwordError) setPasswordError(null);
+                    }}
+                    secureTextEntry
+                    autoCapitalize="none"
+                    error={passwordError}
+                  />
 
-                {step1ServerError ? (
-                  <Text style={styles.serverError}>{step1ServerError}</Text>
-                ) : null}
+                  <FormField
+                    label="Confirm password"
+                    required
+                    leftIcon="lock-closed-outline"
+                    placeholder="Re-enter your password"
+                    value={confirmPassword}
+                    onChangeText={(txt) => {
+                      setConfirmPassword(txt);
+                      if (confirmPasswordError) setConfirmPasswordError(null);
+                    }}
+                    secureTextEntry
+                    autoCapitalize="none"
+                    error={confirmPasswordError}
+                  />
 
-                <OnboardingPrimaryButton
-                  label="Continue →"
-                  onPress={handleStep1Continue}
-                  loading={busy}
-                  style={{ marginTop: 6 }}
-                />
+                  {step1ServerError ? (
+                    <Text style={styles.serverError}>{step1ServerError}</Text>
+                  ) : null}
+
+                  <OnboardingPrimaryButton
+                    label="Continue"
+                    showArrow
+                    onPress={handleStep1Continue}
+                    loading={busy}
+                    style={{ marginTop: 6 }}
+                  />
+                </View>
 
                 <Text style={styles.helperFooter}>
                   You can update your profile information later.
@@ -701,6 +712,22 @@ const styles = StyleSheet.create({
   frame: {
     width: '100%',
     maxWidth: 460,
+  },
+  formCard: {
+    backgroundColor: welcomeColors.white,
+    borderRadius: 24,
+    padding: 18,
+    shadowColor: '#172B4D',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.06,
+    shadowRadius: 16,
+    elevation: 3,
+  },
+  formCardTitle: {
+    fontSize: 17.5,
+    fontWeight: '800',
+    color: welcomeColors.navy,
+    marginBottom: 14,
   },
   helperFooter: {
     textAlign: 'center',

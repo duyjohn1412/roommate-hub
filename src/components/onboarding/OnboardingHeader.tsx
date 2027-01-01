@@ -27,6 +27,8 @@ export function OnboardingHeader({
   onBack,
   backLabel = 'Back',
 }: OnboardingHeaderProps) {
+  const percent = step === 1 ? 33 : step === 2 ? 66 : 100;
+
   return (
     <View style={styles.wrapper}>
       <View style={styles.topRow}>
@@ -37,12 +39,12 @@ export function OnboardingHeader({
           accessibilityRole="button"
           accessibilityLabel={backLabel}
         >
-          <Ionicons name="arrow-back" size={20} color={welcomeColors.navy} />
+          <Ionicons name="chevron-back" size={24} color={welcomeColors.navy} />
         </TouchableOpacity>
 
-        <Text style={styles.stepText}>Step {step} of 3</Text>
+        <Text style={styles.stepText}>STEP {step} OF 3</Text>
 
-        <View style={styles.rightSpacer} />
+        <Text style={styles.percentText}>{percent}%</Text>
       </View>
 
       <ProgressIndicator step={step} />
@@ -52,38 +54,38 @@ export function OnboardingHeader({
 
 const styles = StyleSheet.create({
   wrapper: {
-    paddingTop: 8,
-    paddingBottom: 16,
+    paddingTop: 6,
+    paddingBottom: 18,
   },
   topRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginBottom: 12,
+    marginBottom: 10,
   },
   backBtn: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: welcomeColors.white,
-    borderWidth: 1,
-    borderColor: welcomeColors.lightBorder,
-    alignItems: 'center',
+    width: 36,
+    height: 36,
+    alignItems: 'flex-start',
     justifyContent: 'center',
   },
   stepText: {
-    fontSize: 13,
+    fontSize: 12.5,
     fontWeight: '700',
     color: welcomeColors.secondaryText,
-    letterSpacing: 0.3,
+    letterSpacing: 0.7,
   },
-  rightSpacer: {
-    width: 40,
+  percentText: {
+    fontSize: 13.5,
+    fontWeight: '800',
+    color: welcomeColors.teal,
+    minWidth: 36,
+    textAlign: 'right',
   },
   track: {
-    height: 7,
+    height: 6,
     borderRadius: 999,
-    backgroundColor: '#E2EBF2',
+    backgroundColor: '#DCEAF5',
     overflow: 'hidden',
   },
   fill: {

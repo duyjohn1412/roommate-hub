@@ -156,5 +156,7 @@ export interface RoommateRepository {
   }): Promise<ExpenseParticipant>;
   markNotificationRead(notificationId: string, roomId?: string): Promise<void>;
   markAllNotificationsRead(roomId: string, recipientId: string): Promise<void>;
+  sendChatMessage?(roomId: string, senderId: string, body: string): Promise<void>;
+  markChatMessagesRead?(roomId: string, userId: string): Promise<void>;
   runOverdueReminderCheck(roomId: string): Promise<ReminderCheckResult>;
 }

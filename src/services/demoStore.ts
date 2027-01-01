@@ -16,6 +16,7 @@ import {
 } from '../domain/splitEngine';
 import type {
   ActivityLog,
+  ChatMessage,
   Chore,
   ChoreAssignment,
   Expense,
@@ -63,6 +64,7 @@ interface DemoDatabase {
   expenses: Expense[];
   notifications: NotificationRecord[];
   activityLogs: ActivityLog[];
+  chatMessages?: ChatMessage[];
 }
 
 function makeId(prefix: string): string {
@@ -584,6 +586,10 @@ export const demoRepository: RoommateRepository = {
       .filter((l) => l.roomId === room.id)
       .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
 
+    const chatMessages = (db.chatMessages ?? [])
+      .filter((m) => m.roomId === room.id)
+      .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
+
     return {
       room,
       settings,
@@ -595,6 +601,7 @@ export const demoRepository: RoommateRepository = {
       expenses,
       notifications,
       activityLogs,
+      chatMessages,
     };
   },
 
@@ -1275,6 +1282,35 @@ export const demoRepository: RoommateRepository = {
       }
     }
     await persistDb(db);
+  },
+
+  async sendChatMessage(roomId: string, senderId: string, body: string): Promise<void> {
+    const trimmed = body.trim();
+    if (!trimmed) return;
+    const db = await loadDb();
+    if (!db.chatMessages) db.chatMessages = [];
+    db.chatMessages.push({
+      id: makeId('msg'),
+      roomId,
+      senderId,
+      body: trimmed,
+      readBy: [senderId],
+      createdAt: new Date().toISOString(),
+    });
+    await persistDb(db);
+  },
+
+  async markChatMessagesRead(roomId: string, userId: string): Promise<void> {
+    const db = await loadDb();
+    if (!db.chatMessages) return;
+    let changed = false;
+    for (const msg of db.chatMessages) {
+      if (msg.roomId === roomId && !msg.readBy.includes(userId)) {
+        msg.readBy.push(userId);
+        changed = true;
+      }
+    }
+    if (changed) await persistDb(db);
   },
 
   async runOverdueReminderCheck(roomId: string): Promise<ReminderCheckResult> {

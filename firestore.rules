@@ -728,6 +728,26 @@ service cloud.firestore {
 
         allow update, delete: if false;
       }
+
+      // 4g. Room Chat Messages (room-scoped, readBy updated by members)
+      match /messages/{messageId} {
+        allow read: if isRoomMember(roomId);
+
+        allow create: if isRoomMember(roomId) &&
+          request.resource.data.keys().hasAll(['id', 'roomId', 'senderId', 'body', 'readBy', 'createdAt']) &&
+          request.resource.data.id == messageId &&
+          request.resource.data.roomId == roomId &&
+          request.resource.data.senderId == request.auth.uid &&
+          isValidString(request.resource.data.body, 1, 2000) &&
+          request.resource.data.readBy is list &&
+          isValidDateOrTimestamp(request.resource.data.createdAt);
+
+        allow update: if isRoomMember(roomId) &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['readBy']) &&
+          request.resource.data.readBy is list;
+
+        allow delete: if false;
+      }
     }
 
     // Default deny all unmatched paths

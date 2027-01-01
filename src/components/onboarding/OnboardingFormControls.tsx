@@ -26,14 +26,17 @@ export function OnboardingPrimaryButton({
   onPress,
   loading,
   disabled,
+  showArrow = false,
   style,
 }: {
   label: string;
   onPress: () => void;
   loading?: boolean;
   disabled?: boolean;
+  showArrow?: boolean;
   style?: ViewStyle;
 }) {
+  const cleanLabel = showArrow ? label.replace(/\s*→\s*$/, '') : label;
   return (
     <TouchableOpacity
       activeOpacity={0.86}
@@ -41,6 +44,7 @@ export function OnboardingPrimaryButton({
       onPress={onPress}
       style={[
         styles.primaryBtn,
+        showArrow && styles.primaryBtnWithArrow,
         (disabled || loading) && styles.btnDisabled,
         style,
       ]}
@@ -48,8 +52,14 @@ export function OnboardingPrimaryButton({
     >
       {loading ? (
         <ActivityIndicator size="small" color={welcomeColors.white} />
+      ) : showArrow ? (
+        <>
+          <View style={{ width: 18 }} />
+          <Text style={styles.primaryBtnText}>{cleanLabel}</Text>
+          <Ionicons name="arrow-forward" size={18} color={welcomeColors.white} />
+        </>
       ) : (
-        <Text style={styles.primaryBtnText}>{label}</Text>
+        <Text style={styles.primaryBtnText}>{cleanLabel}</Text>
       )}
     </TouchableOpacity>
   );
@@ -92,12 +102,16 @@ export function OnboardingSecondaryButton({
 export function FormField({
   label,
   required,
+  optionalLabel,
+  leftIcon,
   error,
   hint,
   ...props
 }: TextInputProps & {
   label: string;
   required?: boolean;
+  optionalLabel?: boolean;
+  leftIcon?: keyof typeof Ionicons.glyphMap;
   error?: string | null;
   hint?: string;
 }) {
@@ -106,15 +120,96 @@ export function FormField({
       <Text style={styles.fieldLabel}>
         {label}
         {required ? <Text style={styles.requiredMark}> *</Text> : null}
+        {optionalLabel ? (
+          <Text style={styles.optionalTag}> (Optional)</Text>
+        ) : null}
       </Text>
-      <TextInput
-        placeholderTextColor="#94A3B8"
-        style={[styles.input, error ? styles.inputError : null]}
-        {...props}
-      />
+      <View style={[styles.inputBox, error ? styles.inputError : null]}>
+        {leftIcon ? (
+          <Ionicons
+            name={leftIcon}
+            size={18}
+            color="#5C7084"
+            style={styles.leftIcon}
+          />
+        ) : null}
+        <TextInput
+          placeholderTextColor="#94A3B8"
+          style={styles.inputInner}
+          {...props}
+        />
+      </View>
       {error ? <Text style={styles.errorText}>{error}</Text> : null}
       {hint && !error ? <Text style={styles.hintText}>{hint}</Text> : null}
     </View>
+  );
+}
+
+function DropdownPickerModal({
+  visible,
+  title,
+  options,
+  selectedValue,
+  onSelect,
+  onClose,
+}: {
+  visible: boolean;
+  title: string;
+  options: readonly string[];
+  selectedValue: string;
+  onSelect: (val: string) => void;
+  onClose: () => void;
+}) {
+  return (
+    <Modal
+      visible={visible}
+      animationType="slide"
+      transparent
+      onRequestClose={onClose}
+    >
+      <Pressable style={styles.modalBackdrop} onPress={onClose}>
+        <Pressable style={styles.modalSheet} onPress={() => {}}>
+          <View style={styles.modalHeader}>
+            <Text style={styles.modalTitle}>{title}</Text>
+            <TouchableOpacity onPress={onClose}>
+              <Ionicons name="close" size={22} color={welcomeColors.navy} />
+            </TouchableOpacity>
+          </View>
+          <FlatList
+            data={options}
+            keyExtractor={(item) => item}
+            renderItem={({ item }) => {
+              const selected = item === selectedValue;
+              return (
+                <TouchableOpacity
+                  style={[styles.countryRow, selected && styles.countryRowActive]}
+                  onPress={() => {
+                    onSelect(item);
+                    onClose();
+                  }}
+                >
+                  <Text
+                    style={[
+                      styles.countryText,
+                      selected && styles.countryTextActive,
+                    ]}
+                  >
+                    {item}
+                  </Text>
+                  {selected ? (
+                    <Ionicons
+                      name="checkmark-circle"
+                      size={18}
+                      color={welcomeColors.teal}
+                    />
+                  ) : null}
+                </TouchableOpacity>
+              );
+            }}
+          />
+        </Pressable>
+      </Pressable>
+    </Modal>
   );
 }
 
@@ -127,29 +222,45 @@ export function AgeRangeSelector({
   onChange: (val: AgeRange) => void;
   error?: string | null;
 }) {
+  const [open, setOpen] = useState(false);
+
   return (
     <View style={styles.fieldGroup}>
       <Text style={styles.fieldLabel}>
         Age range<Text style={styles.requiredMark}> *</Text>
       </Text>
-      <View style={styles.chipWrap}>
-        {AGE_RANGES.map((range) => {
-          const active = value === range;
-          return (
-            <TouchableOpacity
-              key={range}
-              activeOpacity={0.8}
-              onPress={() => onChange(range)}
-              style={[styles.chip, active && styles.chipActive]}
-            >
-              <Text style={[styles.chipText, active && styles.chipTextActive]}>
-                {range}
-              </Text>
-            </TouchableOpacity>
-          );
-        })}
-      </View>
+      <TouchableOpacity
+        activeOpacity={0.82}
+        style={[styles.selectBox, error ? styles.inputError : null]}
+        onPress={() => setOpen(true)}
+      >
+        <View style={styles.selectLeft}>
+          <Ionicons
+            name="calendar-outline"
+            size={18}
+            color="#5C7084"
+            style={styles.leftIcon}
+          />
+          <Text style={value ? styles.selectValue : styles.selectPlaceholder}>
+            {value || 'Select your age range'}
+          </Text>
+        </View>
+        <Ionicons
+          name="chevron-down"
+          size={18}
+          color={welcomeColors.secondaryText}
+        />
+      </TouchableOpacity>
       {error ? <Text style={styles.errorText}>{error}</Text> : null}
+
+      <DropdownPickerModal
+        visible={open}
+        title="Select your age range"
+        options={AGE_RANGES}
+        selectedValue={value}
+        onSelect={(val) => onChange(val as AgeRange)}
+        onClose={() => setOpen(false)}
+      />
     </View>
   );
 }
@@ -172,7 +283,10 @@ export function SearchableCountrySelector({
 
   return (
     <View style={styles.fieldGroup}>
-      <Text style={styles.fieldLabel}>Current country of residence</Text>
+      <Text style={styles.fieldLabel}>
+        Current country of residence
+        <Text style={styles.optionalTag}> (Optional)</Text>
+      </Text>
       <TouchableOpacity
         activeOpacity={0.82}
         style={styles.selectBox}
@@ -181,10 +295,22 @@ export function SearchableCountrySelector({
           setOpen(true);
         }}
       >
-        <Text style={value ? styles.selectValue : styles.selectPlaceholder}>
-          {value || 'Where do you currently live?'}
-        </Text>
-        <Ionicons name="chevron-down" size={18} color={welcomeColors.secondaryText} />
+        <View style={styles.selectLeft}>
+          <Ionicons
+            name="location-outline"
+            size={18}
+            color="#5C7084"
+            style={styles.leftIcon}
+          />
+          <Text style={value ? styles.selectValue : styles.selectPlaceholder}>
+            {value || 'Where do you currently live?'}
+          </Text>
+        </View>
+        <Ionicons
+          name="chevron-down"
+          size={18}
+          color={welcomeColors.secondaryText}
+        />
       </TouchableOpacity>
 
       <Modal
@@ -288,51 +414,81 @@ export function LanguageSelector({
   value: string;
   onChange: (lang: string) => void;
 }) {
+  const [open, setOpen] = useState(false);
+
   return (
     <View style={styles.fieldGroup}>
       <Text style={styles.fieldLabel}>Preferred language</Text>
-      <View style={styles.chipWrap}>
-        {PREFERRED_LANGUAGES.map((lang) => {
-          const active = value === lang;
-          return (
-            <TouchableOpacity
-              key={lang}
-              activeOpacity={0.8}
-              onPress={() => onChange(lang)}
-              style={[styles.chip, active && styles.chipActive]}
-            >
-              <Text style={[styles.chipText, active && styles.chipTextActive]}>
-                {lang}
-              </Text>
-            </TouchableOpacity>
-          );
-        })}
-      </View>
+      <TouchableOpacity
+        activeOpacity={0.82}
+        style={styles.selectBox}
+        onPress={() => setOpen(true)}
+      >
+        <View style={styles.selectLeft}>
+          <Ionicons
+            name="language-outline"
+            size={18}
+            color="#5C7084"
+            style={styles.leftIcon}
+          />
+          <Text style={value ? styles.selectValue : styles.selectPlaceholder}>
+            {value || 'Choose your preferred language'}
+          </Text>
+        </View>
+        <Ionicons
+          name="chevron-down"
+          size={18}
+          color={welcomeColors.secondaryText}
+        />
+      </TouchableOpacity>
+
+      <DropdownPickerModal
+        visible={open}
+        title="Preferred language"
+        options={PREFERRED_LANGUAGES}
+        selectedValue={value}
+        onSelect={onChange}
+        onClose={() => setOpen(false)}
+      />
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   fieldGroup: {
-    marginBottom: 18,
+    marginBottom: 14,
   },
   fieldLabel: {
     fontSize: 13.5,
     fontWeight: '700',
     color: welcomeColors.navy,
-    marginBottom: 7,
+    marginBottom: 6,
   },
   requiredMark: {
-    color: welcomeColors.teal,
+    color: '#E11D48',
   },
-  input: {
-    backgroundColor: welcomeColors.white,
-    borderWidth: 1.5,
-    borderColor: welcomeColors.lightBorder,
+  optionalTag: {
+    fontSize: 12.5,
+    fontWeight: '500',
+    color: welcomeColors.secondaryText,
+  },
+  inputBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#F4F7FB',
+    borderWidth: 1,
+    borderColor: '#E8EEF5',
     borderRadius: 14,
     paddingHorizontal: 14,
-    paddingVertical: 13,
-    fontSize: 15,
+    minHeight: 48,
+  },
+  leftIcon: {
+    marginRight: 10,
+  },
+  inputInner: {
+    flex: 1,
+    paddingVertical: 11,
+    fontSize: 14.5,
     color: welcomeColors.navy,
   },
   inputError: {
@@ -350,59 +506,43 @@ const styles = StyleSheet.create({
     marginTop: 5,
     lineHeight: 17,
   },
-  chipWrap: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-  },
-  chip: {
-    paddingHorizontal: 14,
-    paddingVertical: 9,
-    borderRadius: 999,
-    backgroundColor: welcomeColors.white,
-    borderWidth: 1.5,
-    borderColor: welcomeColors.lightBorder,
-  },
-  chipActive: {
-    backgroundColor: welcomeColors.lightTeal,
-    borderColor: welcomeColors.teal,
-  },
-  chipText: {
-    fontSize: 13.5,
-    fontWeight: '600',
-    color: welcomeColors.secondaryText,
-  },
-  chipTextActive: {
-    color: welcomeColors.navy,
-    fontWeight: '700',
-  },
   selectBox: {
-    backgroundColor: welcomeColors.white,
-    borderWidth: 1.5,
-    borderColor: welcomeColors.lightBorder,
+    backgroundColor: '#F4F7FB',
+    borderWidth: 1,
+    borderColor: '#E8EEF5',
     borderRadius: 14,
     paddingHorizontal: 14,
-    paddingVertical: 13,
+    minHeight: 48,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
   },
+  selectLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flex: 1,
+    paddingRight: 8,
+  },
   selectValue: {
-    fontSize: 15,
+    fontSize: 14.5,
     color: welcomeColors.navy,
     fontWeight: '600',
   },
   selectPlaceholder: {
-    fontSize: 15,
+    fontSize: 14.5,
     color: '#94A3B8',
   },
   primaryBtn: {
-    height: 54,
-    borderRadius: 27,
+    height: 52,
+    borderRadius: 26,
     backgroundColor: welcomeColors.navy,
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 20,
+  },
+  primaryBtnWithArrow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
   },
   primaryBtnText: {
     fontSize: 15.5,

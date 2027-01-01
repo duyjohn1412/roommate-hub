@@ -11,7 +11,12 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useApp } from '../context/AppContext';
-import { ModalSheet, PrimaryButton, TextField } from '../components/ui';
+import { ModalSheet } from '../components/ui';
+import {
+  FormField,
+  OnboardingPrimaryButton,
+} from '../components/onboarding/OnboardingFormControls';
+import { OnboardingTitle } from '../components/onboarding/OnboardingTitle';
 import { BrandHeader } from '../components/welcome/BrandHeader';
 import { WelcomeHeadline } from '../components/welcome/WelcomeHeadline';
 import { FeatureList } from '../components/welcome/FeatureList';
@@ -26,24 +31,20 @@ export function AuthScreen() {
     enterDemoMode,
     startDemoOnboarding,
     signInLive,
-    signUpLive,
     loading,
     error,
   } = useApp();
 
-  const [authModalOpen, setAuthModalOpen] = useState(false);
-  const [authMode, setAuthMode] = useState<'signin' | 'signup'>('signin');
+  const [screenView, setScreenView] = useState<'landing' | 'signin'>('landing');
   const [legalDoc, setLegalDoc] = useState<'terms' | 'privacy' | null>(null);
   const [googleNoticeOpen, setGoogleNoticeOpen] = useState(false);
-  const [displayName, setDisplayName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [localError, setLocalError] = useState<string | null>(null);
 
-  const openAuthModal = (mode: 'signin' | 'signup') => {
-    setAuthMode(mode);
+  const openSignInPage = () => {
     setLocalError(null);
-    setAuthModalOpen(true);
+    setScreenView('signin');
   };
 
   const handleLiveSubmit = async () => {
@@ -59,16 +60,7 @@ export function AuthScreen() {
       return;
     }
     try {
-      if (authMode === 'signup') {
-        if (!displayName.trim()) {
-          setLocalError('Enter your display name.');
-          return;
-        }
-        await signUpLive(email, password, displayName);
-      } else {
-        await signInLive(email, password);
-      }
-      setAuthModalOpen(false);
+      await signInLive(email, password);
     } catch (err) {
       setLocalError(err instanceof Error ? err.message : 'Authentication failed');
     }
@@ -77,6 +69,135 @@ export function AuthScreen() {
   const handleGoogleAuth = async () => {
     setGoogleNoticeOpen(true);
   };
+
+  if (screenView === 'signin') {
+    return (
+      <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          style={styles.flex}
+        >
+          <ScrollView
+            contentContainerStyle={styles.signInScroll}
+            keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}
+          >
+            <View style={styles.signInFrame}>
+              <View style={styles.signInTopBar}>
+                <TouchableOpacity
+                  onPress={() => setScreenView('landing')}
+                  activeOpacity={0.75}
+                  style={styles.signInBackBtn}
+                  accessibilityRole="button"
+                  accessibilityLabel="Back to welcome"
+                >
+                  <Ionicons
+                    name="chevron-back"
+                    size={24}
+                    color={welcomeColors.navy}
+                  />
+                </TouchableOpacity>
+                <Text style={styles.signInTopTitle}>SIGN IN</Text>
+                <View style={{ width: 36 }} />
+              </View>
+
+              <OnboardingTitle
+                centered
+                icon="log-in-outline"
+                iconBg={welcomeColors.lightTeal}
+                iconColor="#128A78"
+                title="Welcome back!"
+                subtitle="Sign in to check your room status, chores, and shared expenses."
+              />
+
+              <View style={styles.signInCard}>
+                {!isLiveConfigured ? (
+                  <View style={styles.infoBanner}>
+                    <Ionicons
+                      name="information-circle-outline"
+                      size={18}
+                      color={welcomeColors.navy}
+                    />
+                    <Text style={styles.infoBannerText}>
+                      Firebase `.env` is not connected yet. You can still explore
+                      the full 4-roommate experience in Demo Mode below.
+                    </Text>
+                  </View>
+                ) : null}
+
+                <FormField
+                  label="Email"
+                  required
+                  leftIcon="mail-outline"
+                  placeholder="student@university.edu"
+                  value={email}
+                  onChangeText={setEmail}
+                  autoCapitalize="none"
+                  keyboardType="email-address"
+                />
+
+                <FormField
+                  label="Password"
+                  required
+                  leftIcon="lock-closed-outline"
+                  placeholder="Enter your password"
+                  value={password}
+                  onChangeText={setPassword}
+                  secureTextEntry
+                  autoCapitalize="none"
+                />
+
+                {localError || error ? (
+                  <Text style={styles.errorText}>{localError ?? error}</Text>
+                ) : null}
+
+                <OnboardingPrimaryButton
+                  label="Sign In"
+                  showArrow
+                  onPress={handleLiveSubmit}
+                  loading={loading}
+                  style={{ marginTop: 6 }}
+                />
+
+                <TouchableOpacity
+                  activeOpacity={0.85}
+                  style={styles.demoBtn}
+                  onPress={enterDemoMode}
+                  disabled={loading}
+                >
+                  <Ionicons
+                    name="sparkles-outline"
+                    size={16}
+                    color={welcomeColors.teal}
+                  />
+                  <Text style={styles.demoBtnText}>
+                    Explore Interactive Demo (4 Roommates)
+                  </Text>
+                </TouchableOpacity>
+              </View>
+
+              <TouchableOpacity
+                activeOpacity={0.75}
+                onPress={() => {
+                  if (!isLiveConfigured) {
+                    startDemoOnboarding();
+                  } else {
+                    setScreenView('landing');
+                  }
+                }}
+                style={styles.switchAuthLink}
+              >
+                <Text style={styles.switchAuthText}>
+                  Don't have an account?{' '}
+                  <Text style={styles.switchAuthBold}>Create Account</Text>
+                </Text>
+              </TouchableOpacity>
+            </View>
+          </ScrollView>
+        </KeyboardAvoidingView>
+      </SafeAreaView>
+    );
+  }
 
   return (
     <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
@@ -104,8 +225,14 @@ export function AuthScreen() {
 
             {/* Lower Section (~35%): Rounded Authentication Panel */}
             <AuthenticationPanel
-              onSignIn={() => openAuthModal('signin')}
-              onCreateAccount={() => openAuthModal('signup')}
+              onSignIn={openSignInPage}
+              onCreateAccount={() => {
+                if (!isLiveConfigured) {
+                  startDemoOnboarding();
+                } else {
+                  startDemoOnboarding();
+                }
+              }}
               onGoogle={handleGoogleAuth}
               onPressTerms={() => setLegalDoc('terms')}
               onPressPrivacy={() => setLegalDoc('privacy')}
@@ -113,81 +240,6 @@ export function AuthScreen() {
           </View>
         </ScrollView>
       </KeyboardAvoidingView>
-
-      {/* Sign In / Create Account Modal */}
-      <ModalSheet
-        visible={authModalOpen}
-        title={authMode === 'signin' ? 'Sign In' : 'Create Account'}
-        onClose={() => setAuthModalOpen(false)}
-      >
-        {!isLiveConfigured ? (
-          <View style={styles.infoBanner}>
-            <Ionicons
-              name="information-circle-outline"
-              size={18}
-              color={welcomeColors.navy}
-            />
-            <Text style={styles.infoBannerText}>
-              Live Firebase credentials are not configured in `.env`. You can still
-              explore the full 4-roommate experience in Demo Mode below.
-            </Text>
-          </View>
-        ) : null}
-
-        {authMode === 'signup' ? (
-          <TextField
-            label="Display Name"
-            placeholder="e.g., Alex"
-            value={displayName}
-            onChangeText={setDisplayName}
-            autoCapitalize="words"
-          />
-        ) : null}
-        <TextField
-          label="Email"
-          placeholder="student@university.edu"
-          value={email}
-          onChangeText={setEmail}
-          autoCapitalize="none"
-          keyboardType="email-address"
-        />
-        <TextField
-          label="Password"
-          placeholder="••••••••"
-          value={password}
-          onChangeText={setPassword}
-          secureTextEntry
-        />
-        {localError || error ? (
-          <Text style={styles.errorText}>{localError ?? error}</Text>
-        ) : null}
-        <PrimaryButton
-          label={authMode === 'signin' ? 'Sign In' : 'Create Account'}
-          onPress={handleLiveSubmit}
-          loading={loading}
-        />
-
-        <TouchableOpacity
-          activeOpacity={0.85}
-          style={styles.demoBtn}
-          onPress={() => {
-            setAuthModalOpen(false);
-            if (authMode === 'signup') {
-              startDemoOnboarding();
-            } else {
-              enterDemoMode();
-            }
-          }}
-          disabled={loading}
-        >
-          <Ionicons name="sparkles-outline" size={16} color={welcomeColors.teal} />
-          <Text style={styles.demoBtnText}>
-            {authMode === 'signup'
-              ? 'Try 3-Step Onboarding Flow (Demo)'
-              : 'Explore Interactive Demo (4 Roommates)'}
-          </Text>
-        </TouchableOpacity>
-      </ModalSheet>
 
       {/* Google OAuth Integration Notice Modal */}
       <ModalSheet
@@ -333,5 +385,56 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: welcomeColors.secondaryText,
     lineHeight: 21,
+  },
+  signInScroll: {
+    flexGrow: 1,
+    alignItems: 'center',
+    paddingHorizontal: 20,
+    paddingBottom: 32,
+  },
+  signInFrame: {
+    width: '100%',
+    maxWidth: 460,
+  },
+  signInTopBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingTop: 8,
+    paddingBottom: 14,
+  },
+  signInBackBtn: {
+    width: 36,
+    height: 36,
+    alignItems: 'flex-start',
+    justifyContent: 'center',
+  },
+  signInTopTitle: {
+    fontSize: 12.5,
+    fontWeight: '700',
+    color: welcomeColors.secondaryText,
+    letterSpacing: 0.7,
+  },
+  signInCard: {
+    backgroundColor: welcomeColors.white,
+    borderRadius: 24,
+    padding: 18,
+    shadowColor: '#172B4D',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.06,
+    shadowRadius: 16,
+    elevation: 3,
+  },
+  switchAuthLink: {
+    marginTop: 18,
+    alignItems: 'center',
+  },
+  switchAuthText: {
+    fontSize: 13.5,
+    color: welcomeColors.secondaryText,
+  },
+  switchAuthBold: {
+    color: welcomeColors.teal,
+    fontWeight: '700',
   },
 });
