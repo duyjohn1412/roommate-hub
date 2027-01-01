@@ -1,11 +1,25 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
-import { getSupabaseClient } from '../lib/supabase';
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useState,
+} from 'react';
+import {
+  createUserWithEmailAndPassword,
+  onAuthStateChanged,
+  signInWithEmailAndPassword,
+  signOut as firebaseSignOut,
+  updateProfile,
+} from 'firebase/auth';
+import { collection, doc, getDocs, query, setDoc, where } from 'firebase/firestore';
+import { getFirebaseAuth, getFirestoreDb } from '../lib/firebase';
 import { appConfig } from '../lib/config';
 import {
   demoRepository,
+  firebaseRepository,
   getDemoRooms,
   resetDemoDatabase,
-  supabaseRepository,
   type RoommateRepository,
 } from '../services';
 import type { RoomSnapshot } from '../types/domain';
@@ -29,6 +43,7 @@ interface AppContextValue {
   signOut: () => Promise<void>;
   refresh: () => Promise<void>;
   setActiveRoom: (roomId: string) => Promise<void>;
+  leaveActiveRoom: () => Promise<void>;
   resetDemo: () => Promise<void>;
 }
 
@@ -43,7 +58,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const repository = mode === 'live' ? supabaseRepository : demoRepository;
+  const repository = mode === 'live' ? firebaseRepository : demoRepository;
 
   const loadSnapshot = useCallback(
     async (
@@ -51,7 +66,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       roomId: string,
       userId: string,
     ): Promise<void> => {
-      const repo = targetMode === 'live' ? supabaseRepository : demoRepository;
+      const repo = targetMode === 'live' ? firebaseRepository : demoRepository;
       const data = await repo.getRoomSnapshot(roomId, userId);
       setSnapshot(data);
       setActiveRoomId(data.room.id);
@@ -98,17 +113,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const lookupFirstLiveRoom = useCallback(
     async (userId: string) => {
-      const supabase = getSupabaseClient();
-      const { data } = await supabase
-        .from('room_members')
-        .select('room_id')
-        .eq('user_id', userId)
-        .eq('membership_status', 'active')
-        .limit(1)
-        .maybeSingle();
-
-      if (data?.room_id) {
-        await loadSnapshot('live', data.room_id, userId);
+      const db = getFirestoreDb();
+      const q = query(
+        collection(db, 'rooms'),
+        where('memberIds', 'array-contains', userId),
+      );
+      const snap = await getDocs(q);
+      if (!snap.empty) {
+        await loadSnapshot('live', snap.docs[0].id, userId);
       } else {
         setSnapshot(null);
         setActiveRoomId(null);
@@ -123,17 +135,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setLoading(true);
       setError(null);
       try {
-        const supabase = getSupabaseClient();
-        const { data, error: authErr } = await supabase.auth.signInWithPassword({
-          email: email.trim(),
-          password,
-        });
-        if (authErr || !data.user) {
-          throw new Error(authErr?.message ?? 'Sign in failed');
-        }
+        const auth = getFirebaseAuth();
+        const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
         setMode('live');
-        setCurrentUserId(data.user.id);
-        await lookupFirstLiveRoom(data.user.id);
+        setCurrentUserId(cred.user.uid);
+        await lookupFirstLiveRoom(cred.user.uid);
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Sign in failed');
         throw err;
@@ -149,19 +155,22 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setLoading(true);
       setError(null);
       try {
-        const supabase = getSupabaseClient();
-        const { data, error: authErr } = await supabase.auth.signUp({
-          email: email.trim(),
-          password,
-          options: { data: { display_name: displayName.trim() } },
+        const auth = getFirebaseAuth();
+        const db = getFirestoreDb();
+        const cleanName = displayName.trim();
+        const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
+        await updateProfile(cred.user, { displayName: cleanName });
+        await setDoc(doc(db, 'profiles', cred.user.uid), {
+          id: cred.user.uid,
+          displayName: cleanName,
+          avatarUrl: null,
+          locale: 'en-US',
+          originLabel: null,
+          createdAt: new Date().toISOString(),
         });
-        if (authErr) throw new Error(authErr.message);
-        if (!data.user) {
-          throw new Error('Check your email to confirm your account, then sign in.');
-        }
         setMode('live');
-        setCurrentUserId(data.user.id);
-        await lookupFirstLiveRoom(data.user.id);
+        setCurrentUserId(cred.user.uid);
+        await lookupFirstLiveRoom(cred.user.uid);
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Sign up failed');
         throw err;
@@ -185,9 +194,22 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [currentUserId, loadSnapshot, mode],
   );
 
+  const leaveActiveRoom = useCallback(async () => {
+    if (!currentUserId || !activeRoomId) return;
+    setLoading(true);
+    try {
+      await repository.leaveRoom(activeRoomId, currentUserId);
+      setSnapshot(null);
+      setActiveRoomId(null);
+      setStage('onboarding');
+    } finally {
+      setLoading(false);
+    }
+  }, [activeRoomId, currentUserId, repository]);
+
   const signOut = useCallback(async () => {
-    if (mode === 'live' && appConfig.isSupabaseConfigured) {
-      await getSupabaseClient().auth.signOut();
+    if (mode === 'live' && appConfig.isFirebaseConfigured) {
+      await firebaseSignOut(getFirebaseAuth());
     }
     setSnapshot(null);
     setActiveRoomId(null);
@@ -203,33 +225,42 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setCurrentUserId('user-alex');
       setActiveRoomId(fresh.room.id);
       setSnapshot(fresh);
+      setStage('ready');
     } finally {
       setLoading(false);
     }
   }, []);
 
-  // Auto-restore live Supabase session if configured
+  // Auto-restore Firebase Auth session when configured
   useEffect(() => {
-    if (!appConfig.isSupabaseConfigured) return;
-    let mounted = true;
-    const supabase = getSupabaseClient();
-    supabase.auth.getSession().then(({ data }) => {
-      if (!mounted || !data.session?.user) return;
+    if (!appConfig.isFirebaseConfigured) return;
+    const auth = getFirebaseAuth();
+    const unsub = onAuthStateChanged(auth, (user) => {
+      if (!user) return;
       setMode('live');
-      setCurrentUserId(data.session.user.id);
-      lookupFirstLiveRoom(data.session.user.id).catch(() => {});
+      setCurrentUserId(user.uid);
+      lookupFirstLiveRoom(user.uid).catch(() => {});
     });
-    return () => {
-      mounted = false;
-    };
+    return unsub;
   }, [lookupFirstLiveRoom]);
+
+  // Live Firestore real-time synchronization (`onSnapshot`) when in live mode
+  useEffect(() => {
+    if (mode !== 'live' || stage !== 'ready' || !activeRoomId || !currentUserId) {
+      return;
+    }
+    if (!firebaseRepository.subscribeToRoom) return;
+    return firebaseRepository.subscribeToRoom(activeRoomId, currentUserId, () => {
+      loadSnapshot('live', activeRoomId, currentUserId).catch(() => {});
+    });
+  }, [activeRoomId, currentUserId, loadSnapshot, mode, stage]);
 
   return (
     <AppContext.Provider
       value={{
         stage,
         mode,
-        isLiveConfigured: appConfig.isSupabaseConfigured,
+        isLiveConfigured: appConfig.isFirebaseConfigured,
         repository,
         currentUserId,
         activeRoomId,
@@ -243,6 +274,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         signOut,
         refresh,
         setActiveRoom,
+        leaveActiveRoom,
         resetDemo,
       }}
     >

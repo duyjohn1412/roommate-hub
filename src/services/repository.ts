@@ -21,6 +21,13 @@ export interface CreateRoomInput {
   timezone: string;
 }
 
+export interface UpdateRoomInfoInput {
+  name?: string;
+  description?: string | null;
+  defaultCurrency?: string;
+  timezone?: string;
+}
+
 export interface CreateChoreInput {
   roomId: string;
   title: string;
@@ -31,6 +38,11 @@ export interface CreateChoreInput {
   completionInstructions?: string;
   assigneeId: string;
   dueAt: string;
+}
+
+export interface CompleteChoreResult {
+  completed: ChoreAssignment;
+  nextAssignment: ChoreAssignment | null;
 }
 
 export interface CreateExpenseInput {
@@ -70,14 +82,26 @@ export interface ScanReceiptInput {
 
 export interface ReminderCheckResult {
   choresMarkedOverdue: number;
+  choresDueSoonAlerted: number;
   remindersSent: number;
 }
 
 export interface RoommateRepository {
   mode: 'demo' | 'live';
   getRoomSnapshot(roomId: string, currentUserId: string): Promise<RoomSnapshot>;
+  subscribeToRoom?(
+    roomId: string,
+    currentUserId: string,
+    onChange: () => void,
+  ): () => void;
   createRoom(input: CreateRoomInput, currentUserId: string): Promise<Room>;
   joinRoomByCode(inviteCode: string, currentUserId: string): Promise<Room>;
+  updateRoomInfo(
+    roomId: string,
+    patch: UpdateRoomInfoInput,
+    actorId: string,
+  ): Promise<Room>;
+  leaveRoom(roomId: string, userId: string): Promise<void>;
   updatePersonalStatus(
     roomId: string,
     userId: string,
@@ -90,28 +114,32 @@ export interface RoommateRepository {
     actorId: string,
   ): Promise<RoomSettings>;
   createChore(input: CreateChoreInput, actorId: string): Promise<ChoreAssignment>;
-  startChore(assignmentId: string, actorId: string): Promise<void>;
+  startChore(assignmentId: string, actorId: string, roomId?: string): Promise<void>;
   reassignChore(
     assignmentId: string,
     newAssigneeId: string,
     actorId: string,
+    roomId?: string,
   ): Promise<void>;
   completeChoreWithPhoto(input: {
     assignmentId: string;
+    roomId?: string;
     actorId: string;
     photoUri: string;
     simulateUploadFailure?: boolean;
-  }): Promise<ChoreAssignment>;
+  }): Promise<CompleteChoreResult>;
   scanReceipt(input: ScanReceiptInput): Promise<ReceiptExtractionResult>;
   createExpense(input: CreateExpenseInput, actorId: string): Promise<Expense>;
   updatePaymentStatus(input: {
     participantId: string;
+    expenseId?: string;
+    roomId?: string;
     actorId: string;
     newStatus: PaymentStatus;
     action: PaymentAction;
     note?: string;
   }): Promise<ExpenseParticipant>;
-  markNotificationRead(notificationId: string): Promise<void>;
+  markNotificationRead(notificationId: string, roomId?: string): Promise<void>;
   markAllNotificationsRead(roomId: string, recipientId: string): Promise<void>;
   runOverdueReminderCheck(roomId: string): Promise<ReminderCheckResult>;
 }

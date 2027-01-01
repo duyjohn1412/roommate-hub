@@ -1,0 +1,26 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isRoomMember(roomId) {
+      return isSignedIn()
+        && request.auth.uid in firestore.get(/databases/(default)/documents/rooms/$(roomId)).data.memberIds;
+    }
+
+    // Folder convention: rooms/{roomId}/receipts|chore-evidence/{fileName}
+    match /rooms/{roomId}/{category}/{fileName} {
+      allow read: if category in ['receipts', 'chore-evidence'] && isRoomMember(roomId);
+      allow write: if category in ['receipts', 'chore-evidence']
+        && isRoomMember(roomId)
+        && request.resource.size < 10 * 1024 * 1024
+        && request.resource.contentType.matches('image/.*');
+    }
+
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

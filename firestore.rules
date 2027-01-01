@@ -1,0 +1,723 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Assumed Data Model
+    // ===============================================================
+    //
+    // Roommate Hub (v2.0 Global-First) — multi-room shared-living app.
+    // All collections deny access by default unless explicitly permitted.
+    // Date fields accept either a native Firestore `timestamp` or a
+    // format-validated ISO 8601 `string` (regex checks format only; use
+    // native `timestamp` where logical calendar validation is required).
+    //
+    // Collection: profiles/{userId}
+    //   - id: string (required, immutable, must equal userId, 1..128 chars)
+    //   - displayName: string (required, 1..80 chars)
+    //   - avatarUrl: string | null (optional, <= 2048 chars, http/https URL)
+    //   - locale: string (required, 2..20 chars, e.g. "en-US")
+    //   - originLabel: string | null (optional, <= 80 chars, e.g. "Germany")
+    //   - createdAt: timestamp | ISO 8601 string (required, immutable)
+    //   Note: No PII (email, phone, address) is permitted on this document.
+    //
+    // Collection: inviteCodes/{code}
+    //   - Document ID: invite code string (4..32 chars)
+    //   - roomId: string (required, immutable, 1..128 chars)
+    //   - ownerId: string (required, immutable, 1..128 chars, room owner UID)
+    //   - createdAt: timestamp | ISO 8601 string (required, immutable)
+    //
+    // Collection: rooms/{roomId}
+    //   - id: string (required, immutable, must equal roomId, 1..128 chars)
+    //   - name: string (required, 1..100 chars)
+    //   - description: string | null (optional, <= 500 chars)
+    //   - ownerId: string (required, immutable, 1..128 chars)
+    //   - memberIds: list<string> (required, 1..50 active member UIDs)
+    //   - defaultCurrency: string (required, 3-char uppercase ISO 4217)
+    //   - timezone: string (required, 1..80 chars, IANA timezone)
+    //   - inviteCode: string (required, immutable, 4..32 chars)
+    //   - houseRules: list<string> (required, <= 50 items)
+    //   - settings: map (required, exact keys):
+    //       - defaultDueHours: int (1..720)
+    //       - reminderCooldownHours: int (1..720)
+    //       - maxRemindersPerParticipant: int (1..20)
+    //       - choreDueSoonHours: int (1..168)
+    //       - defaultChoreMode: 'manual' | 'rotation' | 'recurring'
+    //   - createdAt: timestamp | ISO 8601 string (required, immutable)
+    //
+    // Subcollection: rooms/{roomId}/members/{userId}
+    //   - id: string (required, immutable, 1..128 chars)
+    //   - roomId: string (required, immutable, must equal roomId)
+    //   - userId: string (required, immutable, must equal userId)
+    //   - role: 'owner' | 'member' (required; owner-only editable after create)
+    //   - joinedAt: timestamp | ISO 8601 string (required, immutable)
+    //   - membershipStatus: 'active' | 'left' (required)
+    //   - personalStatus: 'available' | 'studying' | 'sleeping' | 'away' | 'do_not_disturb' (required)
+    //   - displayName: string (required, 1..80 chars)
+    //   - avatarUrl: string | null (optional, <= 2048 chars, http/https URL)
+    //   - locale: string (required, 2..20 chars)
+    //   - originLabel: string | null (optional, <= 80 chars)
+    //
+    // Subcollection: rooms/{roomId}/chores/{choreId}
+    //   - id: string (required, immutable, must equal choreId, 1..128 chars)
+    //   - roomId: string (required, immutable, must equal roomId)
+    //   - title: string (required, 1..120 chars)
+    //   - description: string | null (optional, <= 1000 chars)
+    //   - assignmentMode: 'manual' | 'rotation' | 'recurring' (required)
+    //   - recurrenceRule: string | null (optional, <= 120 chars)
+    //   - checklist: list<string> (required, <= 30 items)
+    //   - completionInstructions: string | null (optional, <= 500 chars)
+    //   - createdBy: string (required, immutable, creator UID)
+    //   - createdAt: timestamp | ISO 8601 string (required, immutable)
+    //
+    // Subcollection: rooms/{roomId}/choreAssignments/{assignmentId}
+    //   - id: string (required, immutable, must equal assignmentId, 1..128 chars)
+    //   - choreId: string (required, immutable, 1..128 chars)
+    //   - roomId: string (required, immutable, must equal roomId)
+    //   - assigneeId: string (required, active member UID on create/reassign)
+    //   - dueAt: timestamp | ISO 8601 string (required)
+    //   - status: 'assigned' | 'in_progress' | 'completed' | 'overdue' (required)
+    //   - completedAt: timestamp | ISO 8601 string | null (optional)
+    //   - createdAt: timestamp | ISO 8601 string (required, immutable)
+    //   - updatedAt: timestamp | ISO 8601 string (required)
+    //   - evidence: list<map> (required, <= 10 items; >= 1 required on completion)
+    //
+    // Subcollection: rooms/{roomId}/expenses/{expenseId}
+    //   - id: string (required, immutable, must equal expenseId, 1..128 chars)
+    //   - roomId: string (required, immutable, must equal roomId)
+    //   - title: string (required, immutable, 1..120 chars)
+    //   - merchant: string | null (optional, immutable, <= 120 chars)
+    //   - transactionDate: timestamp | ISO 8601 string | null (optional, immutable)
+    //   - createdBy: string (required, immutable, creator UID)
+    //   - paidBy: string (required, immutable, active member UID on create)
+    //   - currencyCode: string (required, immutable, 3-char uppercase ISO 4217)
+    //   - subtotalMinor: int | null (optional, immutable, 0..1_000_000_000)
+    //   - taxMinor: int | null (optional, immutable, 0..1_000_000_000)
+    //   - discountMinor: int | null (optional, immutable, 0..1_000_000_000)
+    //   - totalMinor: int (required, immutable, 1..1_000_000_000)
+    //   - splitMethod: 'equal' | 'custom' | 'percentage' | 'item_based' (required, immutable)
+    //   - dueAt: timestamp | ISO 8601 string (required, immutable)
+    //   - receiptStoragePath: string | null (optional, scoped to roomId, <= 500 chars)
+    //   - receiptPreviewUrl: string | null (optional, <= 2048 chars, http/https URL)
+    //   - needsReview: bool (required, immutable)
+    //   - createdAt: timestamp | ISO 8601 string (required, immutable)
+    //   - items: list<map> (required, immutable, <= 200 items)
+    //   - participants: list<map> (required, 1..50 items; length cannot shrink)
+    //   - confirmations: list<map> (required, <= 500 items; length cannot shrink)
+    //
+    // Subcollection: rooms/{roomId}/notifications/{notificationId}
+    //   - id: string (required, immutable, must equal notificationId, 1..128 chars)
+    //   - roomId: string (required, immutable, must equal roomId)
+    //   - recipientId: string (required, immutable, active member UID on create)
+    //   - type: 'chore_assigned' | 'chore_due_soon' | 'chore_completed' |
+    //           'expense_created' | 'payment_overdue' | 'member_joined' (required, immutable)
+    //   - title: string (required, immutable, 1..160 chars)
+    //   - body: string (required, immutable, 1..1000 chars)
+    //   - payload: map | null (optional, immutable, <= 20 keys)
+    //   - readAt: timestamp | ISO 8601 string | null (optional, mutable by recipient)
+    //   - createdAt: timestamp | ISO 8601 string (required, immutable)
+    //
+    // Subcollection: rooms/{roomId}/activityLogs/{logId}
+    //   - id: string (required, immutable, must equal logId, 1..128 chars)
+    //   - roomId: string (required, immutable, must equal roomId)
+    //   - actorId: string (required, immutable, must equal request.auth.uid)
+    //   - eventType: string (required, immutable, 1..80 chars)
+    //   - entityType: string (required, immutable, 1..80 chars)
+    //   - entityId: string (required, immutable, 1..128 chars)
+    //   - summary: string (required, immutable, 1..500 chars)
+    //   - createdAt: timestamp | ISO 8601 string (required, immutable)
+    //
+    // ===============================================================
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function roomPath(roomId) {
+      return /databases/$(database)/documents/rooms/$(roomId);
+    }
+
+    function invitePath(code) {
+      return /databases/$(database)/documents/inviteCodes/$(code);
+    }
+
+    function isRoomMember(roomId) {
+      return isSignedIn() &&
+        exists(roomPath(roomId)) &&
+        request.auth.uid in get(roomPath(roomId)).data.memberIds;
+    }
+
+    // Supports atomic writeBatch/runTransaction flows (createRoom, joinRoomByCode)
+    // where rooms/{roomId} is created or updated in the same commit.
+    function isRoomMemberAfter(roomId) {
+      return isSignedIn() &&
+        existsAfter(roomPath(roomId)) &&
+        request.auth.uid in getAfter(roomPath(roomId)).data.memberIds;
+    }
+
+    function isRoomOwner(roomId) {
+      return isSignedIn() &&
+        exists(roomPath(roomId)) &&
+        get(roomPath(roomId)).data.ownerId == request.auth.uid;
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidOptionalNullableString(data, field, minLen, maxLen) {
+      return !(field in data) ||
+        data[field] == null ||
+        isValidString(data[field], minLen, maxLen);
+    }
+
+    function isValidUrl(url) {
+      return url is string &&
+        url.size() <= 2048 &&
+        (url.matches("^https://.*") || url.matches("^http://.*"));
+    }
+
+    function isValidOptionalNullableUrl(data, field) {
+      return !(field in data) ||
+        data[field] == null ||
+        isValidUrl(data[field]);
+    }
+
+    function isValidDateString(dateStr) {
+      return dateStr is string &&
+        dateStr.size() >= 10 &&
+        dateStr.size() <= 40 &&
+        dateStr.matches("^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?(Z|[+-]\\d{2}:\\d{2})?)?$");
+    }
+
+    function isValidDateOrTimestamp(val) {
+      return val is timestamp || isValidDateString(val);
+    }
+
+    function isValidOptionalNullableDate(data, field) {
+      return !(field in data) ||
+        data[field] == null ||
+        isValidDateOrTimestamp(data[field]);
+    }
+
+    function isValidCurrencyCode(code) {
+      return code is string && code.size() == 3 && code.matches("^[A-Z]{3}$");
+    }
+
+    function isValidOptionalMinorAmount(data, field) {
+      return !(field in data) ||
+        data[field] == null ||
+        (data[field] is int && data[field] >= 0 && data[field] <= 1000000000);
+    }
+
+    // Allows either "<roomId>/..." (current demoStore convention) or
+    // "rooms/<roomId>/..." while blocking path traversal ("..").
+    function isScopedRoomPath(path, roomId) {
+      return path is string &&
+        path.size() <= 500 &&
+        !path.matches(".*\\.\\..*") &&
+        (
+          (path.size() > roomId.size() + 1 && path[0 : roomId.size() + 1] == roomId + "/") ||
+          (path.size() > roomId.size() + 7 && path[0 : roomId.size() + 7] == "rooms/" + roomId + "/")
+        );
+    }
+
+    function isValidOptionalNullableRoomPath(data, field, roomId) {
+      return !(field in data) ||
+        data[field] == null ||
+        isScopedRoomPath(data[field], roomId);
+    }
+
+    // ===============================================================
+    // Domain Validators (invoked on BOTH create and update)
+    // ===============================================================
+
+    function isValidProfile(data, userId) {
+      return data.keys().hasAll(['id', 'displayName', 'locale', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'displayName', 'avatarUrl', 'locale', 'originLabel', 'createdAt']) &&
+        isValidString(data.id, 1, 128) &&
+        data.id == userId &&
+        isValidString(data.displayName, 1, 80) &&
+        isValidOptionalNullableUrl(data, 'avatarUrl') &&
+        isValidString(data.locale, 2, 20) &&
+        isValidOptionalNullableString(data, 'originLabel', 1, 80) &&
+        isValidDateOrTimestamp(data.createdAt);
+    }
+
+    function isValidInviteCode(data, code) {
+      return isValidString(code, 4, 32) &&
+        data.keys().hasAll(['roomId', 'ownerId', 'createdAt']) &&
+        data.keys().hasOnly(['roomId', 'ownerId', 'createdAt']) &&
+        isValidString(data.roomId, 1, 128) &&
+        isValidString(data.ownerId, 1, 128) &&
+        isValidDateOrTimestamp(data.createdAt);
+    }
+
+    function isValidRoomSettings(settings) {
+      return settings is map &&
+        settings.keys().hasAll([
+          'defaultDueHours',
+          'reminderCooldownHours',
+          'maxRemindersPerParticipant',
+          'choreDueSoonHours',
+          'defaultChoreMode'
+        ]) &&
+        settings.keys().hasOnly([
+          'defaultDueHours',
+          'reminderCooldownHours',
+          'maxRemindersPerParticipant',
+          'choreDueSoonHours',
+          'defaultChoreMode'
+        ]) &&
+        settings.defaultDueHours is int &&
+        settings.defaultDueHours >= 1 &&
+        settings.defaultDueHours <= 720 &&
+        settings.reminderCooldownHours is int &&
+        settings.reminderCooldownHours >= 1 &&
+        settings.reminderCooldownHours <= 720 &&
+        settings.maxRemindersPerParticipant is int &&
+        settings.maxRemindersPerParticipant >= 1 &&
+        settings.maxRemindersPerParticipant <= 20 &&
+        settings.choreDueSoonHours is int &&
+        settings.choreDueSoonHours >= 1 &&
+        settings.choreDueSoonHours <= 168 &&
+        settings.defaultChoreMode in ['manual', 'rotation', 'recurring'];
+    }
+
+    function isValidRoom(data, roomId) {
+      return data.keys().hasAll([
+          'id', 'name', 'ownerId', 'memberIds', 'defaultCurrency',
+          'timezone', 'inviteCode', 'houseRules', 'settings', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'name', 'description', 'ownerId', 'memberIds', 'defaultCurrency',
+          'timezone', 'inviteCode', 'houseRules', 'settings', 'createdAt'
+        ]) &&
+        isValidString(data.id, 1, 128) &&
+        data.id == roomId &&
+        isValidString(data.name, 1, 100) &&
+        isValidOptionalNullableString(data, 'description', 0, 500) &&
+        isValidString(data.ownerId, 1, 128) &&
+        data.memberIds is list &&
+        data.memberIds.size() >= 1 &&
+        data.memberIds.size() <= 50 &&
+        isValidCurrencyCode(data.defaultCurrency) &&
+        isValidString(data.timezone, 1, 80) &&
+        isValidString(data.inviteCode, 4, 32) &&
+        data.houseRules is list &&
+        data.houseRules.size() <= 50 &&
+        isValidRoomSettings(data.settings) &&
+        isValidDateOrTimestamp(data.createdAt);
+    }
+
+    function isValidRoomMember(data, roomId, userId) {
+      return data.keys().hasAll([
+          'id', 'roomId', 'userId', 'role', 'joinedAt',
+          'membershipStatus', 'personalStatus', 'displayName', 'locale'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'roomId', 'userId', 'role', 'joinedAt', 'membershipStatus',
+          'personalStatus', 'displayName', 'avatarUrl', 'locale', 'originLabel'
+        ]) &&
+        isValidString(data.id, 1, 128) &&
+        data.roomId == roomId &&
+        data.userId == userId &&
+        data.role in ['owner', 'member'] &&
+        isValidDateOrTimestamp(data.joinedAt) &&
+        data.membershipStatus in ['active', 'left'] &&
+        data.personalStatus in ['available', 'studying', 'sleeping', 'away', 'do_not_disturb'] &&
+        isValidString(data.displayName, 1, 80) &&
+        isValidOptionalNullableUrl(data, 'avatarUrl') &&
+        isValidString(data.locale, 2, 20) &&
+        isValidOptionalNullableString(data, 'originLabel', 1, 80);
+    }
+
+    function isValidChore(data, roomId, choreId) {
+      return data.keys().hasAll([
+          'id', 'roomId', 'title', 'assignmentMode', 'checklist', 'createdBy', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'roomId', 'title', 'description', 'assignmentMode', 'recurrenceRule',
+          'checklist', 'completionInstructions', 'createdBy', 'createdAt'
+        ]) &&
+        isValidString(data.id, 1, 128) &&
+        data.id == choreId &&
+        data.roomId == roomId &&
+        isValidString(data.title, 1, 120) &&
+        isValidOptionalNullableString(data, 'description', 0, 1000) &&
+        data.assignmentMode in ['manual', 'rotation', 'recurring'] &&
+        isValidOptionalNullableString(data, 'recurrenceRule', 1, 120) &&
+        data.checklist is list &&
+        data.checklist.size() <= 30 &&
+        isValidOptionalNullableString(data, 'completionInstructions', 0, 500) &&
+        isValidString(data.createdBy, 1, 128) &&
+        isValidDateOrTimestamp(data.createdAt);
+    }
+
+    function isValidChoreAssignment(data, roomId, assignmentId) {
+      return data.keys().hasAll([
+          'id', 'choreId', 'roomId', 'assigneeId', 'dueAt',
+          'status', 'createdAt', 'updatedAt', 'evidence'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'choreId', 'roomId', 'assigneeId', 'dueAt',
+          'status', 'completedAt', 'createdAt', 'updatedAt', 'evidence'
+        ]) &&
+        isValidString(data.id, 1, 128) &&
+        data.id == assignmentId &&
+        isValidString(data.choreId, 1, 128) &&
+        data.roomId == roomId &&
+        isValidString(data.assigneeId, 1, 128) &&
+        isValidDateOrTimestamp(data.dueAt) &&
+        data.status in ['assigned', 'in_progress', 'completed', 'overdue'] &&
+        isValidOptionalNullableDate(data, 'completedAt') &&
+        isValidDateOrTimestamp(data.createdAt) &&
+        isValidDateOrTimestamp(data.updatedAt) &&
+        data.evidence is list &&
+        data.evidence.size() <= 10;
+    }
+
+    function isValidExpense(data, roomId, expenseId) {
+      return data.keys().hasAll([
+          'id', 'roomId', 'title', 'createdBy', 'paidBy', 'currencyCode',
+          'totalMinor', 'splitMethod', 'dueAt', 'needsReview', 'createdAt',
+          'items', 'participants', 'confirmations'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'roomId', 'title', 'merchant', 'transactionDate', 'createdBy',
+          'paidBy', 'currencyCode', 'subtotalMinor', 'taxMinor', 'discountMinor',
+          'totalMinor', 'splitMethod', 'dueAt', 'receiptStoragePath',
+          'receiptPreviewUrl', 'needsReview', 'createdAt',
+          'items', 'participants', 'confirmations'
+        ]) &&
+        isValidString(data.id, 1, 128) &&
+        data.id == expenseId &&
+        data.roomId == roomId &&
+        isValidString(data.title, 1, 120) &&
+        isValidOptionalNullableString(data, 'merchant', 1, 120) &&
+        isValidOptionalNullableDate(data, 'transactionDate') &&
+        isValidString(data.createdBy, 1, 128) &&
+        isValidString(data.paidBy, 1, 128) &&
+        isValidCurrencyCode(data.currencyCode) &&
+        isValidOptionalMinorAmount(data, 'subtotalMinor') &&
+        isValidOptionalMinorAmount(data, 'taxMinor') &&
+        isValidOptionalMinorAmount(data, 'discountMinor') &&
+        data.totalMinor is int &&
+        data.totalMinor > 0 &&
+        data.totalMinor <= 1000000000 &&
+        data.splitMethod in ['equal', 'custom', 'percentage', 'item_based'] &&
+        isValidDateOrTimestamp(data.dueAt) &&
+        isValidOptionalNullableRoomPath(data, 'receiptStoragePath', roomId) &&
+        isValidOptionalNullableUrl(data, 'receiptPreviewUrl') &&
+        data.needsReview is bool &&
+        isValidDateOrTimestamp(data.createdAt) &&
+        data.items is list &&
+        data.items.size() <= 200 &&
+        data.participants is list &&
+        data.participants.size() >= 1 &&
+        data.participants.size() <= 50 &&
+        data.confirmations is list &&
+        data.confirmations.size() <= 500;
+    }
+
+    function isValidNotification(data, roomId, notificationId) {
+      return data.keys().hasAll([
+          'id', 'roomId', 'recipientId', 'type', 'title', 'body', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'roomId', 'recipientId', 'type', 'title', 'body',
+          'payload', 'readAt', 'createdAt'
+        ]) &&
+        isValidString(data.id, 1, 128) &&
+        data.id == notificationId &&
+        data.roomId == roomId &&
+        isValidString(data.recipientId, 1, 128) &&
+        data.type in [
+          'chore_assigned', 'chore_due_soon', 'chore_completed',
+          'expense_created', 'payment_overdue', 'member_joined'
+        ] &&
+        isValidString(data.title, 1, 160) &&
+        isValidString(data.body, 1, 1000) &&
+        (!('payload' in data) || data.payload == null || (data.payload is map && data.payload.size() <= 20)) &&
+        isValidOptionalNullableDate(data, 'readAt') &&
+        isValidDateOrTimestamp(data.createdAt);
+    }
+
+    function isValidActivityLog(data, roomId, logId) {
+      return data.keys().hasAll([
+          'id', 'roomId', 'actorId', 'eventType', 'entityType',
+          'entityId', 'summary', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'roomId', 'actorId', 'eventType', 'entityType',
+          'entityId', 'summary', 'createdAt'
+        ]) &&
+        isValidString(data.id, 1, 128) &&
+        data.id == logId &&
+        data.roomId == roomId &&
+        isValidString(data.actorId, 1, 128) &&
+        isValidString(data.eventType, 1, 80) &&
+        isValidString(data.entityType, 1, 80) &&
+        isValidString(data.entityId, 1, 128) &&
+        isValidString(data.summary, 1, 500) &&
+        isValidDateOrTimestamp(data.createdAt);
+    }
+
+    // ===============================================================
+    // Room Update Authorization Helpers
+    // ===============================================================
+
+    function isMemberEditingRoomInfo() {
+      return request.auth.uid in resource.data.memberIds &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'name', 'description', 'defaultCurrency', 'timezone', 'houseRules', 'settings'
+        ]);
+    }
+
+    function isMemberLeavingRoom() {
+      return request.auth.uid in resource.data.memberIds &&
+        request.auth.uid != resource.data.ownerId &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['memberIds']) &&
+        resource.data.memberIds.hasAll(request.resource.data.memberIds) &&
+        request.resource.data.memberIds.size() == resource.data.memberIds.size() - 1 &&
+        !(request.auth.uid in request.resource.data.memberIds);
+    }
+
+    function isUserJoiningRoom(roomId) {
+      return !(request.auth.uid in resource.data.memberIds) &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['memberIds']) &&
+        request.resource.data.memberIds.hasAll(resource.data.memberIds) &&
+        request.resource.data.memberIds.size() == resource.data.memberIds.size() + 1 &&
+        request.auth.uid in request.resource.data.memberIds &&
+        exists(invitePath(resource.data.inviteCode)) &&
+        get(invitePath(resource.data.inviteCode)).data.roomId == roomId;
+    }
+
+    // ===============================================================
+    // Chore Assignment Update Authorization Helpers
+    // ===============================================================
+
+    function isCompletingOwnChore() {
+      return resource.data.status != 'completed' &&
+        request.resource.data.status == 'completed' &&
+        resource.data.assigneeId == request.auth.uid &&
+        request.resource.data.assigneeId == resource.data.assigneeId &&
+        request.resource.data.evidence.size() > 0 &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'status', 'completedAt', 'updatedAt', 'evidence'
+        ]);
+    }
+
+    function isValidNonCompletionAssignmentUpdate(roomId) {
+      return resource.data.status != 'completed' &&
+        request.resource.data.status != 'completed' &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'assigneeId', 'dueAt', 'status', 'updatedAt', 'evidence'
+        ]) &&
+        (
+          request.resource.data.assigneeId == resource.data.assigneeId ||
+          request.resource.data.assigneeId in get(roomPath(roomId)).data.memberIds
+        ) &&
+        (
+          request.resource.data.status == resource.data.status ||
+          request.resource.data.status == 'overdue' ||
+          (
+            request.resource.data.status == 'in_progress' &&
+            resource.data.assigneeId == request.auth.uid &&
+            request.resource.data.assigneeId == resource.data.assigneeId
+          ) ||
+          (
+            request.resource.data.status == 'assigned' &&
+            request.resource.data.assigneeId != resource.data.assigneeId
+          )
+        );
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    // 1. User Profiles (non-PII display data only; strict schema rejects email/etc.)
+    match /profiles/{userId} {
+      allow read: if isSignedIn();
+      allow create: if isOwner(userId) &&
+        isValidProfile(request.resource.data, userId);
+      allow update: if isOwner(userId) &&
+        isValidProfile(request.resource.data, userId) &&
+        areImmutableFieldsUnchanged(['id', 'createdAt']);
+      allow delete: if false;
+    }
+
+    // 2. Invite Codes (direct lookup only; listing prohibited to prevent enumeration)
+    match /inviteCodes/{code} {
+      allow get: if isSignedIn();
+      allow list: if false;
+      allow create: if isSignedIn() &&
+        isValidInviteCode(request.resource.data, code) &&
+        request.resource.data.ownerId == request.auth.uid &&
+        existsAfter(roomPath(request.resource.data.roomId)) &&
+        getAfter(roomPath(request.resource.data.roomId)).data.ownerId == request.auth.uid;
+      allow update: if false;
+      allow delete: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+    }
+
+    // 3. Rooms
+    match /rooms/{roomId} {
+      allow read: if isSignedIn() && request.auth.uid in resource.data.memberIds;
+
+      allow create: if isSignedIn() &&
+        isValidRoom(request.resource.data, roomId) &&
+        request.resource.data.ownerId == request.auth.uid &&
+        request.auth.uid in request.resource.data.memberIds &&
+        request.resource.data.memberIds.size() == 1;
+
+      allow update: if isSignedIn() &&
+        isValidRoom(request.resource.data, roomId) &&
+        areImmutableFieldsUnchanged(['id', 'ownerId', 'inviteCode', 'createdAt']) &&
+        (isMemberEditingRoomInfo() || isMemberLeavingRoom() || isUserJoiningRoom(roomId));
+
+      allow delete: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+
+      // 4a. Room Members
+      match /members/{userId} {
+        allow read: if isRoomMember(roomId) || isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+          isValidRoomMember(request.resource.data, roomId, userId) &&
+          existsAfter(roomPath(roomId)) &&
+          (
+            (request.resource.data.role == 'owner' &&
+              getAfter(roomPath(roomId)).data.ownerId == request.auth.uid) ||
+            (request.resource.data.role == 'member' &&
+              request.auth.uid in getAfter(roomPath(roomId)).data.memberIds)
+          );
+
+        allow update: if isSignedIn() &&
+          isValidRoomMember(request.resource.data, roomId, userId) &&
+          areImmutableFieldsUnchanged(['id', 'roomId', 'userId', 'joinedAt']) &&
+          (
+            (
+              isOwner(userId) &&
+              request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                'personalStatus', 'membershipStatus', 'displayName',
+                'avatarUrl', 'locale', 'originLabel'
+              ]) &&
+              // Rejoining ('left' -> 'active') requires active membership in rooms/{roomId}
+              (
+                request.resource.data.membershipStatus != 'active' ||
+                resource.data.membershipStatus == 'active' ||
+                isRoomMemberAfter(roomId)
+              )
+            ) ||
+            (
+              isRoomOwner(roomId) &&
+              userId != request.auth.uid &&
+              request.resource.data.diff(resource.data).affectedKeys().hasOnly(['role'])
+            )
+          );
+
+        allow delete: if false;
+      }
+
+      // 4b. Chores
+      match /chores/{choreId} {
+        allow read: if isRoomMember(roomId);
+
+        allow create: if isRoomMember(roomId) &&
+          isValidChore(request.resource.data, roomId, choreId) &&
+          request.resource.data.createdBy == request.auth.uid;
+
+        allow update: if isRoomMember(roomId) &&
+          isValidChore(request.resource.data, roomId, choreId) &&
+          areImmutableFieldsUnchanged(['id', 'roomId', 'createdBy', 'createdAt']);
+
+        allow delete: if isRoomOwner(roomId);
+      }
+
+      // 4c. Chore Assignments
+      match /choreAssignments/{assignmentId} {
+        allow read: if isRoomMember(roomId);
+
+        allow create: if isRoomMember(roomId) &&
+          isValidChoreAssignment(request.resource.data, roomId, assignmentId) &&
+          request.resource.data.status in ['assigned', 'in_progress'] &&
+          (!('completedAt' in request.resource.data) || request.resource.data.completedAt == null) &&
+          request.resource.data.assigneeId in get(roomPath(roomId)).data.memberIds;
+
+        allow update: if isRoomMember(roomId) &&
+          isValidChoreAssignment(request.resource.data, roomId, assignmentId) &&
+          areImmutableFieldsUnchanged(['id', 'choreId', 'roomId', 'createdAt']) &&
+          (isCompletingOwnChore() || isValidNonCompletionAssignmentUpdate(roomId));
+
+        allow delete: if isRoomOwner(roomId);
+      }
+
+      // 4d. Expenses (financial records are non-deletable; core amounts are immutable)
+      match /expenses/{expenseId} {
+        allow read: if isRoomMember(roomId);
+
+        allow create: if isRoomMember(roomId) &&
+          isValidExpense(request.resource.data, roomId, expenseId) &&
+          request.resource.data.createdBy == request.auth.uid &&
+          request.resource.data.paidBy in get(roomPath(roomId)).data.memberIds;
+
+        allow update: if isRoomMember(roomId) &&
+          isValidExpense(request.resource.data, roomId, expenseId) &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'participants', 'confirmations', 'receiptPreviewUrl', 'receiptStoragePath'
+          ]) &&
+          request.resource.data.participants.size() == resource.data.participants.size() &&
+          request.resource.data.confirmations.size() >= resource.data.confirmations.size();
+
+        allow delete: if false;
+      }
+
+      // 4e. Notifications (recipient-private reads/updates/deletes)
+      match /notifications/{notificationId} {
+        allow read: if isRoomMember(roomId) && resource.data.recipientId == request.auth.uid;
+
+        // Uses isRoomMemberAfter so atomic joinRoomByCode batches can notify room members.
+        allow create: if isRoomMemberAfter(roomId) &&
+          isValidNotification(request.resource.data, roomId, notificationId) &&
+          request.resource.data.recipientId in getAfter(roomPath(roomId)).data.memberIds;
+
+        allow update: if isRoomMember(roomId) &&
+          resource.data.recipientId == request.auth.uid &&
+          isValidNotification(request.resource.data, roomId, notificationId) &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['readAt']);
+
+        allow delete: if isRoomMember(roomId) && resource.data.recipientId == request.auth.uid;
+      }
+
+      // 4f. Activity Logs (append-only audit trail)
+      match /activityLogs/{logId} {
+        allow read: if isRoomMember(roomId);
+
+        // Uses isRoomMemberAfter so atomic createRoom / joinRoomByCode batches can log immediately.
+        allow create: if isRoomMemberAfter(roomId) &&
+          isValidActivityLog(request.resource.data, roomId, logId) &&
+          request.resource.data.actorId == request.auth.uid;
+
+        allow update, delete: if false;
+      }
+    }
+
+    // Default deny all unmatched paths
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
