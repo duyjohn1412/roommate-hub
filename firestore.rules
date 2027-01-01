@@ -19,6 +19,10 @@ service cloud.firestore {
     //   - avatarUrl: string | null (optional, <= 2048 chars, http/https URL)
     //   - locale: string (required, 2..20 chars, e.g. "en-US")
     //   - originLabel: string | null (optional, <= 80 chars, e.g. "Germany")
+    //   - ageRange: string | null (optional, 1..30 chars)
+    //   - residenceCountry: string | null (optional, 1..100 chars)
+    //   - preferredLanguage: string (optional, 1..50 chars)
+    //   - onboardingCompleted: bool (optional)
     //   - createdAt: timestamp | ISO 8601 string (required, immutable)
     //   Note: No PII (email, phone, address) is permitted on this document.
     //
@@ -34,6 +38,7 @@ service cloud.firestore {
     //   - description: string | null (optional, <= 500 chars)
     //   - ownerId: string (required, immutable, 1..128 chars)
     //   - memberIds: list<string> (required, 1..50 active member UIDs)
+    //   - maxMembers: int (optional, 2..20)
     //   - defaultCurrency: string (required, 3-char uppercase ISO 4217)
     //   - timezone: string (required, 1..80 chars, IANA timezone)
     //   - inviteCode: string (required, immutable, 4..32 chars)
@@ -247,13 +252,21 @@ service cloud.firestore {
 
     function isValidProfile(data, userId) {
       return data.keys().hasAll(['id', 'displayName', 'locale', 'createdAt']) &&
-        data.keys().hasOnly(['id', 'displayName', 'avatarUrl', 'locale', 'originLabel', 'createdAt']) &&
+        data.keys().hasOnly([
+          'id', 'displayName', 'avatarUrl', 'locale', 'originLabel',
+          'ageRange', 'residenceCountry', 'preferredLanguage',
+          'onboardingCompleted', 'createdAt'
+        ]) &&
         isValidString(data.id, 1, 128) &&
         data.id == userId &&
         isValidString(data.displayName, 1, 80) &&
         isValidOptionalNullableUrl(data, 'avatarUrl') &&
         isValidString(data.locale, 2, 20) &&
         isValidOptionalNullableString(data, 'originLabel', 1, 80) &&
+        isValidOptionalNullableString(data, 'ageRange', 1, 30) &&
+        isValidOptionalNullableString(data, 'residenceCountry', 1, 100) &&
+        (!('preferredLanguage' in data) || isValidString(data.preferredLanguage, 1, 50)) &&
+        (!('onboardingCompleted' in data) || data.onboardingCompleted is bool) &&
         isValidDateOrTimestamp(data.createdAt);
     }
 
@@ -303,8 +316,8 @@ service cloud.firestore {
           'timezone', 'inviteCode', 'houseRules', 'settings', 'createdAt'
         ]) &&
         data.keys().hasOnly([
-          'id', 'name', 'description', 'ownerId', 'memberIds', 'defaultCurrency',
-          'timezone', 'inviteCode', 'houseRules', 'settings', 'createdAt'
+          'id', 'name', 'description', 'ownerId', 'memberIds', 'maxMembers',
+          'defaultCurrency', 'timezone', 'inviteCode', 'houseRules', 'settings', 'createdAt'
         ]) &&
         isValidString(data.id, 1, 128) &&
         data.id == roomId &&
@@ -314,6 +327,7 @@ service cloud.firestore {
         data.memberIds is list &&
         data.memberIds.size() >= 1 &&
         data.memberIds.size() <= 50 &&
+        (!('maxMembers' in data) || (data.maxMembers is int && data.maxMembers >= 2 && data.maxMembers <= 20)) &&
         isValidCurrencyCode(data.defaultCurrency) &&
         isValidString(data.timezone, 1, 80) &&
         isValidString(data.inviteCode, 4, 32) &&
@@ -483,7 +497,7 @@ service cloud.firestore {
     function isMemberEditingRoomInfo() {
       return request.auth.uid in resource.data.memberIds &&
         request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-          'name', 'description', 'defaultCurrency', 'timezone', 'houseRules', 'settings'
+          'name', 'description', 'maxMembers', 'defaultCurrency', 'timezone', 'houseRules', 'settings'
         ]);
     }
 
@@ -501,6 +515,7 @@ service cloud.firestore {
         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['memberIds']) &&
         request.resource.data.memberIds.hasAll(resource.data.memberIds) &&
         request.resource.data.memberIds.size() == resource.data.memberIds.size() + 1 &&
+        (!('maxMembers' in resource.data) || request.resource.data.memberIds.size() <= resource.data.maxMembers) &&
         request.auth.uid in request.resource.data.memberIds &&
         exists(invitePath(resource.data.inviteCode)) &&
         get(invitePath(resource.data.inviteCode)).data.roomId == roomId;

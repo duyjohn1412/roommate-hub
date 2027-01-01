@@ -43,11 +43,20 @@ import type {
   RoomSnapshot,
   RoomStatusType,
 } from '../types/domain';
+import {
+  DEFAULT_ROOM_MEMBERS,
+  MAX_ROOM_MEMBERS,
+  MIN_ROOM_MEMBERS,
+  parseInvitationInput,
+  type AgeRange,
+  type OnboardingProfileData,
+} from '../domain/onboarding';
 import type {
   CompleteChoreResult,
   CreateChoreInput,
   CreateExpenseInput,
   CreateRoomInput,
+  JoinRoomDetails,
   ReminderCheckResult,
   RoommateRepository,
   ScanReceiptInput,
@@ -131,6 +140,94 @@ async function uploadRoomImageWithFallback(
 
 export const firebaseRepository: RoommateRepository = {
   mode: 'live',
+
+  async getOnboardingProfile(userId: string): Promise<OnboardingProfileData | null> {
+    const db = getFirestoreDb();
+    const snap = await getDoc(doc(db, 'profiles', userId));
+    if (!snap.exists()) return null;
+    const d = snap.data();
+    return {
+      fullName: String(d.displayName ?? ''),
+      ageRange: (d.ageRange as AgeRange | undefined) ?? '',
+      residenceCountry: String(d.residenceCountry ?? ''),
+      preferredLanguage: String(d.preferredLanguage ?? 'English'),
+      onboardingCompleted: Boolean(d.onboardingCompleted),
+    };
+  },
+
+  async saveOnboardingProfile(
+    userId: string,
+    input: OnboardingProfileData,
+  ): Promise<OnboardingProfileData> {
+    const db = getFirestoreDb();
+    const fullName = input.fullName.trim();
+    if (!fullName) throw new Error('Full name is required');
+    if (!input.ageRange) throw new Error('Age range is required');
+
+    const profileRef = doc(db, 'profiles', userId);
+    const existing = await getDoc(profileRef);
+    const now = new Date().toISOString();
+    await setDoc(
+      profileRef,
+      {
+        id: userId,
+        displayName: fullName,
+        avatarUrl: existing.data()?.avatarUrl ?? null,
+        locale: existing.data()?.locale ?? 'en-US',
+        originLabel: existing.data()?.originLabel ?? null,
+        ageRange: input.ageRange,
+        residenceCountry: input.residenceCountry.trim() || null,
+        preferredLanguage: input.preferredLanguage || 'English',
+        onboardingCompleted: Boolean(existing.data()?.onboardingCompleted),
+        createdAt: existing.data()?.createdAt ?? now,
+      },
+      { merge: true },
+    );
+
+    return {
+      fullName,
+      ageRange: input.ageRange,
+      residenceCountry: input.residenceCountry.trim(),
+      preferredLanguage: input.preferredLanguage || 'English',
+      onboardingCompleted: Boolean(existing.data()?.onboardingCompleted),
+    };
+  },
+
+  async completeOnboarding(userId: string): Promise<void> {
+    const db = getFirestoreDb();
+    await updateDoc(doc(db, 'profiles', userId), {
+      onboardingCompleted: true,
+    });
+  },
+
+  async getJoinRoomDetails(roomId: string): Promise<JoinRoomDetails> {
+    const db = getFirestoreDb();
+    const roomSnap = await getDoc(doc(db, 'rooms', roomId));
+    if (!roomSnap.exists()) throw new Error('Room not found');
+    const r = roomSnap.data();
+    const membersSnap = await getDocs(collection(db, 'rooms', roomId, 'members'));
+    const activeMembers = membersSnap.docs.filter(
+      (m) => m.data().membershipStatus !== 'left',
+    );
+    const ownerMember = activeMembers.find((m) => m.data().userId === r.ownerId);
+    const room: Room = {
+      id: roomSnap.id,
+      name: String(r.name),
+      description: (r.description as string | null) ?? null,
+      ownerId: String(r.ownerId),
+      defaultCurrency: String(r.defaultCurrency ?? 'USD'),
+      timezone: String(r.timezone ?? 'UTC'),
+      inviteCode: String(r.inviteCode),
+      maxMembers: typeof r.maxMembers === 'number' ? r.maxMembers : DEFAULT_ROOM_MEMBERS,
+      houseRules: Array.isArray(r.houseRules) ? (r.houseRules as string[]) : [],
+      createdAt: String(r.createdAt ?? new Date().toISOString()),
+    };
+    return {
+      room,
+      memberCount: activeMembers.length,
+      ownerName: String(ownerMember?.data().displayName ?? 'Room Admin'),
+    };
+  },
 
   async getRoomSnapshot(roomId: string, currentUserId: string): Promise<RoomSnapshot> {
     const db = getFirestoreDb();
@@ -368,6 +465,13 @@ export const firebaseRepository: RoommateRepository = {
     const now = new Date().toISOString();
     const profile = await getCurrentProfileSummary(currentUserId);
 
+    const maxMembers = input.maxMembers ?? DEFAULT_ROOM_MEMBERS;
+    if (maxMembers < MIN_ROOM_MEMBERS || maxMembers > MAX_ROOM_MEMBERS) {
+      throw new Error(
+        `Number of members must be between ${MIN_ROOM_MEMBERS} and ${MAX_ROOM_MEMBERS}.`,
+      );
+    }
+
     const room: Room = {
       id: roomId,
       name: input.name.trim(),
@@ -376,6 +480,7 @@ export const firebaseRepository: RoommateRepository = {
       defaultCurrency: input.defaultCurrency.toUpperCase(),
       timezone: input.timezone.trim() || 'UTC',
       inviteCode,
+      maxMembers,
       houseRules: [
         'Quiet hours: 11:00 PM – 7:00 AM',
         'Upload a completion photo to close your assigned chore',
@@ -425,7 +530,7 @@ export const firebaseRepository: RoommateRepository = {
 
   async joinRoomByCode(inviteCode: string, currentUserId: string): Promise<Room> {
     const db = getFirestoreDb();
-    const normalized = inviteCode.trim().toUpperCase();
+    const normalized = parseInvitationInput(inviteCode);
     const inviteSnap = await getDoc(doc(db, 'inviteCodes', normalized));
     if (!inviteSnap.exists()) {
       throw new Error('Invite code not found. Double-check the 8-character code.');

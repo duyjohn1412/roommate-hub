@@ -12,7 +12,15 @@ import {
   signOut as firebaseSignOut,
   updateProfile,
 } from 'firebase/auth';
-import { collection, doc, getDocs, query, setDoc, where } from 'firebase/firestore';
+import {
+  collection,
+  doc,
+  getDoc,
+  getDocs,
+  query,
+  setDoc,
+  where,
+} from 'firebase/firestore';
 import { getFirebaseAuth, getFirestoreDb } from '../lib/firebase';
 import { appConfig } from '../lib/config';
 import {
@@ -37,12 +45,14 @@ interface AppContextValue {
   loading: boolean;
   error: string | null;
   enterDemoMode: () => Promise<void>;
+  startDemoOnboarding: () => void;
   switchDemoUser: (userId: string) => Promise<void>;
   signInLive: (email: string, password: string) => Promise<void>;
   signUpLive: (email: string, password: string, displayName: string) => Promise<void>;
   signOut: () => Promise<void>;
   refresh: () => Promise<void>;
   setActiveRoom: (roomId: string) => Promise<void>;
+  completeOnboardingAndEnterRoom: (roomId: string) => Promise<void>;
   leaveActiveRoom: () => Promise<void>;
   resetDemo: () => Promise<void>;
 }
@@ -102,6 +112,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
   }, [loadSnapshot]);
 
+  const startDemoOnboarding = useCallback(() => {
+    setMode('demo');
+    setSnapshot(null);
+    setActiveRoomId(null);
+    setError(null);
+    setCurrentUserId(`demo-student-${Date.now()}`);
+    setStage('onboarding');
+  }, []);
+
   const switchDemoUser = useCallback(
     async (userId: string) => {
       if (mode !== 'demo' || !activeRoomId) return;
@@ -114,13 +133,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const lookupFirstLiveRoom = useCallback(
     async (userId: string) => {
       const db = getFirestoreDb();
-      const q = query(
-        collection(db, 'rooms'),
-        where('memberIds', 'array-contains', userId),
-      );
-      const snap = await getDocs(q);
-      if (!snap.empty) {
-        await loadSnapshot('live', snap.docs[0].id, userId);
+      const [roomsSnap, profileSnap] = await Promise.all([
+        getDocs(
+          query(collection(db, 'rooms'), where('memberIds', 'array-contains', userId)),
+        ),
+        getDoc(doc(db, 'profiles', userId)),
+      ]);
+      const onboardingCompleted = Boolean(profileSnap.data()?.onboardingCompleted);
+
+      if (!roomsSnap.empty && onboardingCompleted) {
+        await loadSnapshot('live', roomsSnap.docs[0].id, userId);
       } else {
         setSnapshot(null);
         setActiveRoomId(null);
@@ -166,6 +188,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           avatarUrl: null,
           locale: 'en-US',
           originLabel: null,
+          onboardingCompleted: false,
           createdAt: new Date().toISOString(),
         });
         setMode('live');
@@ -192,6 +215,20 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }
     },
     [currentUserId, loadSnapshot, mode],
+  );
+
+  const completeOnboardingAndEnterRoom = useCallback(
+    async (roomId: string) => {
+      if (!currentUserId) return;
+      setLoading(true);
+      try {
+        await repository.completeOnboarding(currentUserId);
+        await loadSnapshot(mode, roomId, currentUserId);
+      } finally {
+        setLoading(false);
+      }
+    },
+    [currentUserId, loadSnapshot, mode, repository],
   );
 
   const leaveActiveRoom = useCallback(async () => {
@@ -231,7 +268,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  // Auto-restore Firebase Auth session when configured
   useEffect(() => {
     if (!appConfig.isFirebaseConfigured) return;
     const auth = getFirebaseAuth();
@@ -244,7 +280,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     return unsub;
   }, [lookupFirstLiveRoom]);
 
-  // Live Firestore real-time synchronization (`onSnapshot`) when in live mode
   useEffect(() => {
     if (mode !== 'live' || stage !== 'ready' || !activeRoomId || !currentUserId) {
       return;
@@ -268,12 +303,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         loading,
         error,
         enterDemoMode,
+        startDemoOnboarding,
         switchDemoUser,
         signInLive,
         signUpLive,
         signOut,
         refresh,
         setActiveRoom,
+        completeOnboardingAndEnterRoom,
         leaveActiveRoom,
         resetDemo,
       }}

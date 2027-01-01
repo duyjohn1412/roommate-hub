@@ -28,6 +28,14 @@ import type {
   RoomSnapshot,
   RoomStatusType,
 } from '../types/domain';
+import {
+  DEFAULT_ROOM_MEMBERS,
+  MAX_ROOM_MEMBERS,
+  MIN_ROOM_MEMBERS,
+  parseInvitationInput,
+  type AgeRange,
+  type OnboardingProfileData,
+} from '../domain/onboarding';
 import type {
   CompleteChoreResult,
   CreateChoreInput,
@@ -590,8 +598,96 @@ export const demoRepository: RoommateRepository = {
     };
   },
 
+  async getOnboardingProfile(userId: string): Promise<OnboardingProfileData | null> {
+    const db = await loadDb();
+    const profile = db.profiles.find((p) => p.id === userId);
+    if (!profile) return null;
+    return {
+      fullName: profile.displayName === 'New Student' ? '' : profile.displayName,
+      ageRange: (profile.ageRange as AgeRange | undefined) ?? '',
+      residenceCountry: profile.residenceCountry ?? '',
+      preferredLanguage: profile.preferredLanguage ?? 'English',
+      onboardingCompleted: Boolean(profile.onboardingCompleted),
+    };
+  },
+
+  async saveOnboardingProfile(
+    userId: string,
+    input: OnboardingProfileData,
+  ): Promise<OnboardingProfileData> {
+    const db = await loadDb();
+    const fullName = input.fullName.trim();
+    if (!fullName) throw new Error('Full name is required');
+    if (!input.ageRange) throw new Error('Age range is required');
+
+    let profile = db.profiles.find((p) => p.id === userId);
+    if (!profile) {
+      profile = {
+        id: userId,
+        displayName: fullName,
+        avatarUrl: null,
+        locale: 'en-US',
+        ageRange: input.ageRange,
+        residenceCountry: input.residenceCountry.trim() || null,
+        preferredLanguage: input.preferredLanguage || 'English',
+        onboardingCompleted: false,
+        createdAt: new Date().toISOString(),
+      };
+      db.profiles.push(profile);
+    } else {
+      profile.displayName = fullName;
+      profile.ageRange = input.ageRange;
+      profile.residenceCountry = input.residenceCountry.trim() || null;
+      profile.preferredLanguage = input.preferredLanguage || 'English';
+    }
+    await persistDb(db);
+    return {
+      fullName: profile.displayName,
+      ageRange: (profile.ageRange as AgeRange) ?? '',
+      residenceCountry: profile.residenceCountry ?? '',
+      preferredLanguage: profile.preferredLanguage ?? 'English',
+      onboardingCompleted: Boolean(profile.onboardingCompleted),
+    };
+  },
+
+  async completeOnboarding(userId: string): Promise<void> {
+    const db = await loadDb();
+    const hasRoom = db.members.some(
+      (m) => m.userId === userId && m.membershipStatus === 'active',
+    );
+    if (!hasRoom) {
+      throw new Error('Create or join a room before completing onboarding.');
+    }
+    const profile = db.profiles.find((p) => p.id === userId);
+    if (profile) {
+      profile.onboardingCompleted = true;
+      await persistDb(db);
+    }
+  },
+
+  async getJoinRoomDetails(roomId: string) {
+    const db = await loadDb();
+    const room = db.rooms.find((r) => r.id === roomId);
+    if (!room) throw new Error('Room not found');
+    const activeMembers = db.members.filter(
+      (m) => m.roomId === roomId && m.membershipStatus === 'active',
+    );
+    const ownerProfile = db.profiles.find((p) => p.id === room.ownerId);
+    return {
+      room,
+      memberCount: activeMembers.length,
+      ownerName: ownerProfile?.displayName ?? 'Room Admin',
+    };
+  },
+
   async createRoom(input: CreateRoomInput, currentUserId: string): Promise<Room> {
     const db = await loadDb();
+    const maxMembers = input.maxMembers ?? DEFAULT_ROOM_MEMBERS;
+    if (maxMembers < MIN_ROOM_MEMBERS || maxMembers > MAX_ROOM_MEMBERS) {
+      throw new Error(
+        `Number of members must be between ${MIN_ROOM_MEMBERS} and ${MAX_ROOM_MEMBERS}.`,
+      );
+    }
     const code = Math.random().toString(36).slice(2, 10).toUpperCase();
     const room: Room = {
       id: makeId('room'),
@@ -601,6 +697,7 @@ export const demoRepository: RoommateRepository = {
       defaultCurrency: input.defaultCurrency.toUpperCase(),
       timezone: input.timezone || 'UTC',
       inviteCode: code,
+      maxMembers,
       houseRules: ['Keep shared areas clean', 'Respect quiet hours after 11 PM'],
       createdAt: new Date().toISOString(),
     };
@@ -640,15 +737,25 @@ export const demoRepository: RoommateRepository = {
 
   async joinRoomByCode(inviteCode: string, currentUserId: string): Promise<Room> {
     const db = await loadDb();
+    const normalized = parseInvitationInput(inviteCode);
     const room = db.rooms.find(
-      (r) => r.inviteCode.toUpperCase() === inviteCode.trim().toUpperCase(),
+      (r) => r.inviteCode.toUpperCase() === normalized,
     );
     if (!room) {
       throw new Error('Invite code not found. Try INTL4B27 in Demo Mode.');
     }
+    const activeMembers = db.members.filter(
+      (m) => m.roomId === room.id && m.membershipStatus === 'active',
+    );
     const existing = db.members.find(
       (m) => m.roomId === room.id && m.userId === currentUserId,
     );
+    if (!existing || existing.membershipStatus !== 'active') {
+      const cap = room.maxMembers ?? 6;
+      if (activeMembers.length >= cap) {
+        throw new Error('This room is already full.');
+      }
+    }
     if (existing) {
       existing.membershipStatus = 'active';
     } else {
