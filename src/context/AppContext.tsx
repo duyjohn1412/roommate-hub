@@ -23,12 +23,14 @@ interface AppContextValue {
   loading: boolean;
   error: string | null;
   enterDemoMode: () => Promise<void>;
+  startDemoOnboarding: () => void;
   switchDemoUser: (userId: string) => Promise<void>;
   signInLive: (email: string, password: string) => Promise<void>;
   signUpLive: (email: string, password: string, displayName: string) => Promise<void>;
   signOut: () => Promise<void>;
   refresh: () => Promise<void>;
   setActiveRoom: (roomId: string) => Promise<void>;
+  completeOnboardingAndEnterRoom: (roomId: string) => Promise<void>;
   resetDemo: () => Promise<void>;
 }
 
@@ -87,6 +89,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
   }, [loadSnapshot]);
 
+  const startDemoOnboarding = useCallback(() => {
+    setMode('demo');
+    setSnapshot(null);
+    setActiveRoomId(null);
+    setError(null);
+    setCurrentUserId(`demo-student-${Date.now()}`);
+    setStage('onboarding');
+  }, []);
+
   const switchDemoUser = useCallback(
     async (userId: string) => {
       if (mode !== 'demo' || !activeRoomId) return;
@@ -99,16 +110,23 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const lookupFirstLiveRoom = useCallback(
     async (userId: string) => {
       const supabase = getSupabaseClient();
-      const { data } = await supabase
-        .from('room_members')
-        .select('room_id')
-        .eq('user_id', userId)
-        .eq('membership_status', 'active')
-        .limit(1)
-        .maybeSingle();
+      const [{ data: membership }, { data: profile }] = await Promise.all([
+        supabase
+          .from('room_members')
+          .select('room_id')
+          .eq('user_id', userId)
+          .eq('membership_status', 'active')
+          .limit(1)
+          .maybeSingle(),
+        supabase
+          .from('profiles')
+          .select('onboarding_completed')
+          .eq('id', userId)
+          .maybeSingle(),
+      ]);
 
-      if (data?.room_id) {
-        await loadSnapshot('live', data.room_id, userId);
+      if (membership?.room_id && profile?.onboarding_completed) {
+        await loadSnapshot('live', membership.room_id, userId);
       } else {
         setSnapshot(null);
         setActiveRoomId(null);
@@ -185,6 +203,20 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [currentUserId, loadSnapshot, mode],
   );
 
+  const completeOnboardingAndEnterRoom = useCallback(
+    async (roomId: string) => {
+      if (!currentUserId) return;
+      setLoading(true);
+      try {
+        await repository.completeOnboarding(currentUserId);
+        await loadSnapshot(mode, roomId, currentUserId);
+      } finally {
+        setLoading(false);
+      }
+    },
+    [currentUserId, loadSnapshot, mode, repository],
+  );
+
   const signOut = useCallback(async () => {
     if (mode === 'live' && appConfig.isSupabaseConfigured) {
       await getSupabaseClient().auth.signOut();
@@ -237,12 +269,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         loading,
         error,
         enterDemoMode,
+        startDemoOnboarding,
         switchDemoUser,
         signInLive,
         signUpLive,
         signOut,
         refresh,
         setActiveRoom,
+        completeOnboardingAndEnterRoom,
         resetDemo,
       }}
     >

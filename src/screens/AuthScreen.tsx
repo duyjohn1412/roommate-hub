@@ -22,8 +22,15 @@ import { welcomeColors } from '../components/welcome/welcomeTokens';
 import { spacing } from '../theme/tokens';
 
 export function AuthScreen() {
-  const { isLiveConfigured, enterDemoMode, signInLive, signUpLive, loading, error } =
-    useApp();
+  const {
+    isLiveConfigured,
+    enterDemoMode,
+    startDemoOnboarding,
+    signInLive,
+    signUpLive,
+    loading,
+    error,
+  } = useApp();
 
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authMode, setAuthMode] = useState<'signin' | 'signup'>('signin');
@@ -181,13 +188,19 @@ export function AuthScreen() {
           style={styles.demoBtn}
           onPress={() => {
             setAuthModalOpen(false);
-            enterDemoMode();
+            if (authMode === 'signup') {
+              startDemoOnboarding();
+            } else {
+              enterDemoMode();
+            }
           }}
           disabled={loading}
         >
           <Ionicons name="sparkles-outline" size={16} color={welcomeColors.teal} />
           <Text style={styles.demoBtnText}>
-            Explore Interactive Demo (4 Roommates)
+            {authMode === 'signup'
+              ? 'Try 3-Step Onboarding Flow (Demo)'
+              : 'Explore Interactive Demo (4 Roommates)'}
           </Text>
         </TouchableOpacity>
       </ModalSheet>
@@ -266,7 +279,7 @@ const styles = StyleSheet.create({
     position: 'relative',
     paddingHorizontal: 22,
     paddingTop: 18,
-    paddingBottom: 112,
+    paddingBottom: 122,
     overflow: 'hidden',
   },
   blobTopLeft: {

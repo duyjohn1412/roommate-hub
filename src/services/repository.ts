@@ -12,6 +12,7 @@ import type {
   RoomStatusType,
   SplitMethod,
 } from '../types/domain';
+import type { OnboardingProfileData } from '../domain/onboarding';
 import type { SplitAllocation } from '../domain/splitEngine';
 
 export interface CreateRoomInput {
@@ -19,6 +20,13 @@ export interface CreateRoomInput {
   description?: string;
   defaultCurrency: string;
   timezone: string;
+  maxMembers?: number;
+}
+
+export interface JoinRoomDetails {
+  room: Room;
+  memberCount: number;
+  ownerName: string;
 }
 
 export interface CreateChoreInput {
@@ -75,9 +83,16 @@ export interface ReminderCheckResult {
 
 export interface RoommateRepository {
   mode: 'demo' | 'live';
+  getOnboardingProfile(userId: string): Promise<OnboardingProfileData | null>;
+  saveOnboardingProfile(
+    userId: string,
+    input: OnboardingProfileData,
+  ): Promise<OnboardingProfileData>;
+  completeOnboarding(userId: string): Promise<void>;
   getRoomSnapshot(roomId: string, currentUserId: string): Promise<RoomSnapshot>;
   createRoom(input: CreateRoomInput, currentUserId: string): Promise<Room>;
   joinRoomByCode(inviteCode: string, currentUserId: string): Promise<Room>;
+  getJoinRoomDetails(roomId: string): Promise<JoinRoomDetails>;
   updatePersonalStatus(
     roomId: string,
     userId: string,

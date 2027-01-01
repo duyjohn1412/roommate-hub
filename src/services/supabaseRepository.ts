@@ -1,5 +1,11 @@
 import { getSupabaseClient } from '../lib/supabase';
 import { evaluateReceiptExtraction } from '../domain/receiptSchema';
+import {
+  DEFAULT_ROOM_MEMBERS,
+  parseInvitationInput,
+  type AgeRange,
+  type OnboardingProfileData,
+} from '../domain/onboarding';
 import type {
   ChoreAssignment,
   Expense,
@@ -278,6 +284,84 @@ export const supabaseRepository: RoommateRepository = {
     };
   },
 
+  async getOnboardingProfile(userId: string): Promise<OnboardingProfileData | null> {
+    const supabase = getSupabaseClient();
+    const { data } = await supabase
+      .from('profiles')
+      .select('display_name, age_range, residence_country, preferred_language, onboarding_completed')
+      .eq('id', userId)
+      .maybeSingle();
+    if (!data) return null;
+    return {
+      fullName: data.display_name ?? '',
+      ageRange: (data.age_range as AgeRange | null) ?? '',
+      residenceCountry: data.residence_country ?? '',
+      preferredLanguage: data.preferred_language ?? 'English',
+      onboardingCompleted: Boolean(data.onboarding_completed),
+    };
+  },
+
+  async saveOnboardingProfile(
+    _userId: string,
+    input: OnboardingProfileData,
+  ): Promise<OnboardingProfileData> {
+    const supabase = getSupabaseClient();
+    const { data, error } = await supabase.rpc('upsert_onboarding_profile', {
+      p_full_name: input.fullName.trim(),
+      p_age_range: input.ageRange,
+      p_residence_country: input.residenceCountry.trim() || null,
+      p_preferred_language: input.preferredLanguage || 'English',
+    });
+    if (error || !data) throw new Error(error?.message ?? 'Failed to save profile');
+    return {
+      fullName: data.display_name,
+      ageRange: (data.age_range as AgeRange | null) ?? '',
+      residenceCountry: data.residence_country ?? '',
+      preferredLanguage: data.preferred_language ?? 'English',
+      onboardingCompleted: Boolean(data.onboarding_completed),
+    };
+  },
+
+  async completeOnboarding(): Promise<void> {
+    const supabase = getSupabaseClient();
+    const { error } = await supabase.rpc('complete_user_onboarding');
+    if (error) throw new Error(error.message);
+  },
+
+  async getJoinRoomDetails(roomId: string) {
+    const supabase = getSupabaseClient();
+    const [{ data: room, error: roomErr }, { count }] = await Promise.all([
+      supabase.from('rooms').select('*').eq('id', roomId).single(),
+      supabase
+        .from('room_members')
+        .select('id', { count: 'exact', head: true })
+        .eq('room_id', roomId)
+        .eq('membership_status', 'active'),
+    ]);
+    if (roomErr || !room) throw new Error(roomErr?.message ?? 'Room not found');
+    const { data: ownerProf } = await supabase
+      .from('profiles')
+      .select('display_name')
+      .eq('id', room.owner_id)
+      .maybeSingle();
+    return {
+      room: {
+        id: room.id,
+        name: room.name,
+        description: room.description,
+        ownerId: room.owner_id,
+        defaultCurrency: room.default_currency,
+        timezone: room.timezone,
+        inviteCode: room.invite_code,
+        maxMembers: room.max_members ?? DEFAULT_ROOM_MEMBERS,
+        houseRules: room.house_rules ?? [],
+        createdAt: room.created_at,
+      },
+      memberCount: count ?? 1,
+      ownerName: ownerProf?.display_name ?? 'Room Admin',
+    };
+  },
+
   async createRoom(input: CreateRoomInput): Promise<Room> {
     const supabase = getSupabaseClient();
     const { data, error } = await supabase.rpc('create_room_with_owner', {
@@ -285,6 +369,7 @@ export const supabaseRepository: RoommateRepository = {
       p_description: input.description ?? null,
       p_default_currency: input.defaultCurrency,
       p_timezone: input.timezone,
+      p_max_members: input.maxMembers ?? DEFAULT_ROOM_MEMBERS,
     });
     if (error || !data) throw new Error(error?.message ?? 'Failed to create room');
     return {
@@ -295,6 +380,7 @@ export const supabaseRepository: RoommateRepository = {
       defaultCurrency: data.default_currency,
       timezone: data.timezone,
       inviteCode: data.invite_code,
+      maxMembers: data.max_members ?? input.maxMembers ?? DEFAULT_ROOM_MEMBERS,
       houseRules: data.house_rules ?? [],
       createdAt: data.created_at,
     };
@@ -302,8 +388,9 @@ export const supabaseRepository: RoommateRepository = {
 
   async joinRoomByCode(inviteCode: string): Promise<Room> {
     const supabase = getSupabaseClient();
+    const normalized = parseInvitationInput(inviteCode);
     const { data, error } = await supabase.rpc('join_room_by_code', {
-      p_invite_code: inviteCode,
+      p_invite_code: normalized,
     });
     if (error || !data) throw new Error(error?.message ?? 'Failed to join room');
     return {
@@ -314,6 +401,7 @@ export const supabaseRepository: RoommateRepository = {
       defaultCurrency: data.default_currency,
       timezone: data.timezone,
       inviteCode: data.invite_code,
+      maxMembers: data.max_members ?? DEFAULT_ROOM_MEMBERS,
       houseRules: data.house_rules ?? [],
       createdAt: data.created_at,
     };

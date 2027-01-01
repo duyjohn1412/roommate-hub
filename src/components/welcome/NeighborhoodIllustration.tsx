@@ -3,6 +3,8 @@ import { Image, StyleSheet, View } from 'react-native';
 
 /**
  * Exact Flat Residential Neighborhood Illustration matching the reference mockup.
+ * Uses exact image aspectRatio (473 / 178) so it always spans 100% width edge-to-edge
+ * with zero horizontal gap and zero roof clipping.
  */
 export function NeighborhoodIllustration() {
   return (
@@ -10,7 +12,7 @@ export function NeighborhoodIllustration() {
       <Image
         source={require('../../../assets/neighborhood.png')}
         style={styles.image}
-        resizeMode="contain"
+        resizeMode="stretch"
         accessibilityLabel="Residential neighborhood illustration"
       />
     </View>
@@ -23,12 +25,11 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     bottom: -2,
-    height: 152,
     zIndex: 1,
-    justifyContent: 'flex-end',
   },
   image: {
     width: '100%',
-    height: '100%',
+    height: undefined,
+    aspectRatio: 473 / 178,
   },
 });

@@ -42,6 +42,10 @@ export interface Profile {
   locale: string;
   email?: string;
   originLabel?: string; // e.g., "US", "Germany", "Japan", "Vietnam"
+  ageRange?: string | null;
+  residenceCountry?: string | null;
+  preferredLanguage?: string;
+  onboardingCompleted?: boolean;
   createdAt: string;
 }
 
@@ -53,6 +57,7 @@ export interface Room {
   defaultCurrency: string; // ISO 4217
   timezone: string; // IANA timezone, e.g., "America/Chicago"
   inviteCode: string;
+  maxMembers?: number;
   houseRules: string[];
   createdAt: string;
 }

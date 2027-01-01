@@ -3,6 +3,7 @@ export const welcomeColors = {
   navySecondary: '#1E3A5F',
   teal: '#26A69A',
   lightTeal: '#DDF4F0',
+  softBlue: '#DCEAF5',
   background: '#F4F7FB',
   white: '#FFFFFF',
   secondaryText: '#64748B',
