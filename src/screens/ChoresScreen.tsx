@@ -184,19 +184,25 @@ export function ChoresScreen() {
     }
     setBusy(true);
     try {
-      const updated = await repository.completeChoreWithPhoto({
+      const result = await repository.completeChoreWithPhoto({
         assignmentId: selected.id,
+        roomId: room.id,
         actorId: currentUserId,
         photoUri,
         simulateUploadFailure: simulateFailure,
       });
       await refresh();
-      setSelected(updated);
+      setSelected(result.completed);
       setPhotoUri(null);
       setSimulateFailure(false);
+
+      const nextNote = result.nextAssignment
+        ? `\n\nNext cycle auto-scheduled for ${memberMap.get(result.nextAssignment.assigneeId)?.profile.displayName ?? 'next roommate'} (due ${new Date(result.nextAssignment.dueAt).toLocaleDateString()}).`
+        : '';
+
       Alert.alert(
         'Chore Completed',
-        'Completion photo uploaded. The task automatically transitioned to Completed — no roommate approval needed.',
+        `Completion photo uploaded. The task automatically transitioned to Completed — no roommate approval needed.${nextNote}`,
       );
     } catch (err) {
       // Keeps chore incomplete and allows retry (v2.0 Section 4.3)
@@ -208,7 +214,7 @@ export function ChoresScreen() {
 
   const handleStartChore = async (assignment: ChoreAssignment) => {
     try {
-      await repository.startChore(assignment.id, currentUserId);
+      await repository.startChore(assignment.id, currentUserId, room.id);
       await refresh();
       setSelected({ ...assignment, status: 'in_progress' });
     } catch (err) {
@@ -218,7 +224,7 @@ export function ChoresScreen() {
 
   const handleReassign = async (assignment: ChoreAssignment, newAssigneeId: string) => {
     try {
-      await repository.reassignChore(assignment.id, newAssigneeId, currentUserId);
+      await repository.reassignChore(assignment.id, newAssigneeId, currentUserId, room.id);
       await refresh();
       setSelected({ ...assignment, assigneeId: newAssigneeId });
     } catch (err) {
@@ -306,6 +312,13 @@ export function ChoresScreen() {
                       {assignment.chore?.description ? (
                         <Text style={styles.choreDesc} numberOfLines={2}>
                           {assignment.chore.description}
+                        </Text>
+                      ) : null}
+                      {assignment.chore?.assignmentMode === 'rotation' ? (
+                        <Text style={styles.modeTag}>↻ Auto-rotates on completion</Text>
+                      ) : assignment.chore?.assignmentMode === 'recurring' ? (
+                        <Text style={styles.modeTag}>
+                          ↻ Repeats: {assignment.chore.recurrenceRule ?? 'Weekly'}
                         </Text>
                       ) : null}
                     </View>
@@ -641,6 +654,7 @@ const styles = StyleSheet.create({
   },
   choreTitle: { fontSize: 16, fontWeight: '700', color: colors.textPrimary },
   choreDesc: { fontSize: 13, color: colors.textSecondary, marginTop: 4, lineHeight: 18 },
+  modeTag: { fontSize: 11, color: colors.primary, fontWeight: '600', marginTop: 4 },
   choreFooter: {
     flexDirection: 'row',
     justifyContent: 'space-between',

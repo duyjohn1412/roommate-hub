@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
+  buildNextChoreCycle,
   canCompleteChore,
+  computeNextDueAt,
   deriveChoreStatus,
   pickNextRotationAssignee,
 } from '../choreRules';
@@ -70,5 +72,58 @@ describe('choreRules', () => {
     expect(pickNextRotationAssignee(members, 'alex')).toBe('an');
     expect(pickNextRotationAssignee(members, 'an')).toBe('kenji');
     expect(pickNextRotationAssignee(members, 'mia')).toBe('alex');
+  });
+
+  it('computes next due dates for recurring schedules (P1)', () => {
+    const nowIso = '2027-01-01T12:00:00.000Z';
+    expect(computeNextDueAt('2027-01-02T12:00:00.000Z', 'Daily', nowIso)).toBe(
+      '2027-01-03T12:00:00.000Z',
+    );
+    expect(computeNextDueAt('2027-01-01T08:00:00.000Z', 'Weekly (Sunday)', nowIso)).toBe(
+      '2027-01-08T12:00:00.000Z',
+    );
+    expect(computeNextDueAt('2027-01-01T08:00:00.000Z', 'Every Tue & Fri', nowIso)).toBe(
+      '2027-01-04T12:00:00.000Z',
+    );
+  });
+
+  it('auto-spawns next cycle for rotation and recurring chores, returns null for manual (P1)', () => {
+    const nowIso = '2027-01-01T12:00:00.000Z';
+    const members = ['alex', 'mia', 'kenji', 'an'];
+
+    expect(
+      buildNextChoreCycle({
+        chore: { id: 'c1', roomId: 'r1', assignmentMode: 'manual', recurrenceRule: null },
+        completedAssignment: { assigneeId: 'alex', dueAt: nowIso },
+        activeMemberIds: members,
+        nowIso,
+      }),
+    ).toBeNull();
+
+    const rotationPlan = buildNextChoreCycle({
+      chore: { id: 'c2', roomId: 'r1', assignmentMode: 'rotation', recurrenceRule: 'Weekly' },
+      completedAssignment: { assigneeId: 'alex', dueAt: nowIso },
+      activeMemberIds: members,
+      nowIso,
+    });
+    expect(rotationPlan).toEqual({
+      choreId: 'c2',
+      roomId: 'r1',
+      assigneeId: 'an',
+      dueAt: '2027-01-08T12:00:00.000Z',
+    });
+
+    const recurringPlan = buildNextChoreCycle({
+      chore: { id: 'c3', roomId: 'r1', assignmentMode: 'recurring', recurrenceRule: 'Daily' },
+      completedAssignment: { assigneeId: 'mia', dueAt: nowIso },
+      activeMemberIds: members,
+      nowIso,
+    });
+    expect(recurringPlan).toEqual({
+      choreId: 'c3',
+      roomId: 'r1',
+      assigneeId: 'mia',
+      dueAt: '2027-01-02T12:00:00.000Z',
+    });
   });
 });

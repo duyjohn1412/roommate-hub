@@ -110,7 +110,7 @@ export function AuthScreen() {
 
           <Card>
             <View style={styles.liveHeader}>
-              <Text style={styles.cardTitle}>Live Supabase Account</Text>
+              <Text style={styles.cardTitle}>Live Firebase Account</Text>
               <StatusBadge
                 label={isLiveConfigured ? 'Connected' : 'Setup Needed'}
                 tone={isLiveConfigured ? 'success' : 'neutral'}
@@ -182,16 +182,16 @@ export function AuthScreen() {
                   <Text style={styles.errorText}>{localError ?? error}</Text>
                 ) : null}
                 <SecondaryButton
-                  label={authMode === 'signup' ? 'Sign Up with Supabase' : 'Sign In'}
+                  label={authMode === 'signup' ? 'Sign Up with Firebase' : 'Sign In'}
                   onPress={handleLiveSubmit}
                   disabled={loading}
                 />
               </>
             ) : (
               <Text style={styles.setupHint}>
-                Add `EXPO_PUBLIC_SUPABASE_URL` and `EXPO_PUBLIC_SUPABASE_ANON_KEY` to
-                `.env` (see `docs/SETUP_SUPABASE_GEMINI.md`) to enable live accounts and
-                server-side Gemini receipt extraction.
+                Add `EXPO_PUBLIC_FIREBASE_*` keys to `.env` (see
+                `docs/SETUP_FIREBASE_GEMINI.md`) to enable live Firebase Auth and
+                real-time Cloud Firestore sync.
               </Text>
             )}
           </Card>

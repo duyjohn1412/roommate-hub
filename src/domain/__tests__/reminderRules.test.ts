@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { selectParticipantsForPaymentReminder } from '../reminderRules';
+import {
+  selectChoresDueSoon,
+  selectParticipantsForPaymentReminder,
+} from '../reminderRules';
 import type { ExpenseParticipant } from '../../types/domain';
 
 const baseParticipants: ExpenseParticipant[] = [
@@ -86,5 +89,31 @@ describe('selectParticipantsForPaymentReminder', () => {
     });
 
     expect(targets.map((p) => p.userId)).toEqual(['an']);
+  });
+});
+
+describe('selectChoresDueSoon (P1)', () => {
+  it('selects only incomplete chores within window and avoids duplicate alerts', () => {
+    const nowIso = '2027-01-01T12:00:00Z';
+    const due = selectChoresDueSoon({
+      assignments: [
+        { id: 'a1', assigneeId: 'kenji', status: 'assigned', dueAt: '2027-01-01T16:00:00Z' }, // +4h -> include
+        { id: 'a2', assigneeId: 'mia', status: 'assigned', dueAt: '2027-01-01T15:00:00Z' }, // +3h -> already alerted
+        { id: 'a3', assigneeId: 'alex', status: 'completed', dueAt: '2027-01-01T14:00:00Z' }, // completed -> skip
+        { id: 'a4', assigneeId: 'an', status: 'assigned', dueAt: '2027-01-02T12:00:00Z' }, // +24h -> outside 6h window
+        { id: 'a5', assigneeId: 'mia', status: 'overdue', dueAt: '2027-01-01T10:00:00Z' }, // overdue -> skip
+      ],
+      existingNotifications: [
+        {
+          recipientId: 'mia',
+          type: 'chore_due_soon',
+          payload: { assignmentId: 'a2' },
+        },
+      ],
+      nowIso,
+      dueSoonHours: 6,
+    });
+
+    expect(due.map((a) => a.id)).toEqual(['a1']);
   });
 });

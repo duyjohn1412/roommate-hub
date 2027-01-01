@@ -1,4 +1,5 @@
 import type {
+  Chore,
   ChoreAssignment,
   ChoreAssignmentStatus,
 } from '../types/domain';
@@ -80,4 +81,84 @@ export function pickNextRotationAssignee(
     return sorted[0];
   }
   return sorted[(currentIndex + 1) % sorted.length];
+}
+
+/**
+ * P1 — Computes the next due date for a recurring or rotating chore.
+ * Anchors from max(currentDueAt, now) so past-due chores schedule cleanly in the future.
+ */
+export function computeNextDueAt(
+  currentDueAtIso: string,
+  recurrenceRule: string | null,
+  nowIso: string = new Date().toISOString(),
+): string {
+  const currentMs = Date.parse(currentDueAtIso);
+  const nowMs = Date.parse(nowIso);
+  const baseMs = Number.isFinite(currentMs) && currentMs > nowMs ? currentMs : nowMs;
+  const normalized = (recurrenceRule ?? '').trim().toLowerCase();
+
+  let offsetDays = 7;
+  if (normalized.includes('daily') || normalized.includes('every day')) {
+    offsetDays = 1;
+  } else if (normalized.includes('biweekly') || normalized.includes('2 week')) {
+    offsetDays = 14;
+  } else if (normalized.includes('monthly') || normalized.includes('month')) {
+    offsetDays = 30;
+  } else if (normalized.includes('tue') && normalized.includes('fri')) {
+    offsetDays = 3;
+  } else if (normalized.includes('3 day')) {
+    offsetDays = 3;
+  } else if (normalized.includes('2 day')) {
+    offsetDays = 2;
+  } else if (normalized.includes('weekly') || normalized.includes('week')) {
+    offsetDays = 7;
+  }
+
+  return new Date(baseMs + offsetDays * 24 * 60 * 60 * 1000).toISOString();
+}
+
+export interface NextChoreCyclePlan {
+  choreId: string;
+  roomId: string;
+  assigneeId: string;
+  dueAt: string;
+}
+
+/**
+ * P1 — Automatically plans the next assignment cycle when a rotation or recurring chore completes.
+ * Returns null for one-off `manual` chores.
+ */
+export function buildNextChoreCycle(input: {
+  chore: Pick<Chore, 'id' | 'roomId' | 'assignmentMode' | 'recurrenceRule'>;
+  completedAssignment: Pick<ChoreAssignment, 'assigneeId' | 'dueAt'>;
+  activeMemberIds: string[];
+  nowIso?: string;
+}): NextChoreCyclePlan | null {
+  const { chore, completedAssignment, activeMemberIds, nowIso } = input;
+  if (chore.assignmentMode === 'manual') {
+    return null;
+  }
+  if (activeMemberIds.length === 0) {
+    return null;
+  }
+
+  const nextAssigneeId =
+    chore.assignmentMode === 'rotation'
+      ? pickNextRotationAssignee(activeMemberIds, completedAssignment.assigneeId)
+      : activeMemberIds.includes(completedAssignment.assigneeId)
+        ? completedAssignment.assigneeId
+        : activeMemberIds[0];
+
+  const nextDueAt = computeNextDueAt(
+    completedAssignment.dueAt,
+    chore.recurrenceRule,
+    nowIso,
+  );
+
+  return {
+    choreId: chore.id,
+    roomId: chore.roomId,
+    assigneeId: nextAssigneeId,
+    dueAt: nextDueAt,
+  };
 }

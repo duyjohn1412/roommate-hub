@@ -11,10 +11,12 @@ import {
 import * as Clipboard from 'expo-clipboard';
 import { Ionicons } from '@expo/vector-icons';
 import { useApp } from '../context/AppContext';
+import { SUPPORTED_CURRENCIES } from '../domain/currency';
 import {
   Card,
   ChipSelector,
   EmptyState,
+  ModalSheet,
   PrimaryButton,
   SecondaryButton,
   SectionTitle,
@@ -26,18 +28,35 @@ import { colors, radii, spacing } from '../theme/tokens';
 type SectionTab = 'notifications' | 'activity' | 'settings';
 
 export function ActivityScreen() {
-  const { snapshot, currentUserId, repository, mode, refresh, resetDemo, signOut } =
-    useApp();
+  const {
+    snapshot,
+    currentUserId,
+    repository,
+    mode,
+    refresh,
+    resetDemo,
+    leaveActiveRoom,
+    signOut,
+  } = useApp();
+
   const [tab, setTab] = useState<SectionTab>('notifications');
   const [refreshing, setRefreshing] = useState(false);
   const [cooldownDraft, setCooldownDraft] = useState('');
   const [maxRemDraft, setMaxRemDraft] = useState('');
   const [runningJob, setRunningJob] = useState(false);
 
+  // P1: Edit Room Modal
+  const [editRoomOpen, setEditRoomOpen] = useState(false);
+  const [roomNameDraft, setRoomNameDraft] = useState('');
+  const [roomDescDraft, setRoomDescDraft] = useState('');
+  const [roomCurrDraft, setRoomCurrDraft] = useState('USD');
+  const [roomTzDraft, setRoomTzDraft] = useState('UTC');
+
   if (!snapshot || !currentUserId) return null;
 
   const { room, settings, notifications, activityLogs } = snapshot;
   const unreadCount = notifications.filter((n) => !n.readAt).length;
+  const isOwner = room.ownerId === currentUserId;
 
   const handleRunReminderCheck = async () => {
     setRunningJob(true);
@@ -45,8 +64,8 @@ export function ActivityScreen() {
       const res = await repository.runOverdueReminderCheck(room.id);
       await refresh();
       Alert.alert(
-        'Overdue Reminder Check Complete',
-        `Sent ${res.remindersSent} reminder(s) ONLY to unpaid participants (respecting cap=${settings.maxRemindersPerParticipant} and cooldown=${settings.reminderCooldownHours}h).\n\nFlagged ${res.choresMarkedOverdue} overdue chore(s).\n\nSwitch Demo Users above (Mia / An) to view received reminders!`,
+        'Reminder Check Complete',
+        `• Unpaid payment reminders sent: ${res.remindersSent}\n• Chore due-soon alerts sent: ${res.choresDueSoonAlerted}\n• Overdue chores flagged: ${res.choresMarkedOverdue}\n\nPolicy: cap=${settings.maxRemindersPerParticipant}, cooldown=${settings.reminderCooldownHours}h.`,
       );
     } catch (err) {
       Alert.alert('Reminder check', err instanceof Error ? err.message : 'Error');
@@ -87,6 +106,59 @@ export function ActivityScreen() {
     Alert.alert('Saved', 'Reminder policy updated.');
   };
 
+  const openEditRoom = () => {
+    setRoomNameDraft(room.name);
+    setRoomDescDraft(room.description ?? '');
+    setRoomCurrDraft(room.defaultCurrency);
+    setRoomTzDraft(room.timezone);
+    setEditRoomOpen(true);
+  };
+
+  const handleSaveRoomInfo = async () => {
+    if (roomNameDraft.trim().length < 2) {
+      Alert.alert('Invalid name', 'Room name must be at least 2 characters.');
+      return;
+    }
+    await repository.updateRoomInfo(
+      room.id,
+      {
+        name: roomNameDraft.trim(),
+        description: roomDescDraft.trim() || null,
+        defaultCurrency: roomCurrDraft,
+        timezone: roomTzDraft.trim() || 'UTC',
+      },
+      currentUserId,
+    );
+    setEditRoomOpen(false);
+    await refresh();
+  };
+
+  const handleLeaveRoom = () => {
+    if (isOwner) {
+      Alert.alert(
+        'Room Owner',
+        'As the room owner, you cannot leave while the room exists. In a future update you can transfer ownership or delete the room.',
+      );
+      return;
+    }
+    Alert.alert(
+      'Leave Room?',
+      `You will lose access to "${room.name}" until you rejoin with an invite code.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Leave Room',
+          style: 'destructive',
+          onPress: () => {
+            leaveActiveRoom().catch((err) =>
+              Alert.alert('Error', err instanceof Error ? err.message : 'Failed'),
+            );
+          },
+        },
+      ],
+    );
+  };
+
   return (
     <ScrollView
       style={styles.container}
@@ -104,7 +176,7 @@ export function ActivityScreen() {
     >
       <SectionTitle
         title="Notifications & Activity"
-        subtitle="Unpaid-only reminders, room timeline, and global settings"
+        subtitle="Unpaid-only reminders, chore due-soon alerts, and room settings"
       />
 
       <View style={{ marginBottom: spacing.md }}>
@@ -125,14 +197,15 @@ export function ActivityScreen() {
       {tab === 'notifications' ? (
         <>
           <Card style={{ backgroundColor: colors.primarySoft, borderColor: '#C5DDE3' }}>
-            <Text style={styles.jobTitle}>Automated Overdue Reminder Engine</Text>
+            <Text style={styles.jobTitle}>Smart Reminder Engine</Text>
             <Text style={styles.jobSub}>
-              Targets ONLY unpaid participants after an expense passes due time. Skips paid
-              members and enforces cap ({settings.maxRemindersPerParticipant}) & cooldown (
+              Sends `chore_due_soon` alerts ({settings.choreDueSoonHours}h window) and
+              `payment_overdue` alerts ONLY to unpaid participants (cap:{' '}
+              {settings.maxRemindersPerParticipant}, cooldown:{' '}
               {settings.reminderCooldownHours}h).
             </Text>
             <PrimaryButton
-              label="Run Overdue Reminder Check Now"
+              label="Run Reminder Check Now"
               icon="alarm-outline"
               onPress={handleRunReminderCheck}
               loading={runningJob}
@@ -160,7 +233,7 @@ export function ActivityScreen() {
                 key={notif.id}
                 activeOpacity={0.8}
                 onPress={async () => {
-                  await repository.markNotificationRead(notif.id);
+                  await repository.markNotificationRead(notif.id, room.id);
                   await refresh();
                 }}
               >
@@ -177,9 +250,11 @@ export function ActivityScreen() {
                       tone={
                         notif.type === 'payment_overdue'
                           ? 'danger'
-                          : notif.type === 'chore_completed'
-                            ? 'success'
-                            : 'info'
+                          : notif.type === 'chore_due_soon'
+                            ? 'warning'
+                            : notif.type === 'chore_completed'
+                              ? 'success'
+                              : 'info'
                       }
                     />
                     {!notif.readAt ? <View style={styles.unreadDot} /> : null}
@@ -239,15 +314,23 @@ export function ActivityScreen() {
             <InfoRow label="Default Currency (ISO 4217)" value={room.defaultCurrency} />
             <InfoRow label="Timezone (IANA)" value={room.timezone} />
             <InfoRow label="Invite Code" value={room.inviteCode} />
-            <SecondaryButton
-              label="Copy Invite Code"
-              icon="copy-outline"
-              onPress={async () => {
-                await Clipboard.setStringAsync(room.inviteCode);
-                Alert.alert('Copied', `Invite code ${room.inviteCode} copied.`);
-              }}
-              style={{ marginTop: spacing.sm }}
-            />
+            <View style={styles.btnPair}>
+              <SecondaryButton
+                label="Copy Code"
+                icon="copy-outline"
+                onPress={async () => {
+                  await Clipboard.setStringAsync(room.inviteCode);
+                  Alert.alert('Copied', `Invite code ${room.inviteCode} copied.`);
+                }}
+                style={{ flex: 1 }}
+              />
+              <SecondaryButton
+                label="Edit Room"
+                icon="create-outline"
+                onPress={openEditRoom}
+                style={{ flex: 1 }}
+              />
+            </View>
           </Card>
 
           <Card>
@@ -270,9 +353,12 @@ export function ActivityScreen() {
           </Card>
 
           <Card>
-            <Text style={styles.cardHeading}>Session & Demo Controls</Text>
+            <Text style={styles.cardHeading}>Session & Membership</Text>
             <Text style={styles.modeInfo}>
-              Mode: {mode === 'demo' ? 'Interactive Demo (Local AsyncStorage)' : 'Live Supabase'}
+              Backend:{' '}
+              {mode === 'demo'
+                ? 'Interactive Demo (Local AsyncStorage)'
+                : 'Live Firebase (Cloud Firestore + Auth)'}
             </Text>
             {mode === 'demo' ? (
               <SecondaryButton
@@ -292,6 +378,13 @@ export function ActivityScreen() {
               />
             ) : null}
             <SecondaryButton
+              label="Leave Room"
+              icon="exit-outline"
+              danger
+              onPress={handleLeaveRoom}
+              style={{ marginBottom: spacing.sm }}
+            />
+            <SecondaryButton
               label="Sign Out / Back to Welcome"
               icon="log-out-outline"
               danger
@@ -300,6 +393,41 @@ export function ActivityScreen() {
           </Card>
         </>
       ) : null}
+
+      <ModalSheet
+        visible={editRoomOpen}
+        title="Edit Room Details"
+        onClose={() => setEditRoomOpen(false)}
+      >
+        <TextField
+          label="Room Name"
+          value={roomNameDraft}
+          onChangeText={setRoomNameDraft}
+        />
+        <TextField
+          label="Description"
+          value={roomDescDraft}
+          onChangeText={setRoomDescDraft}
+          multiline
+        />
+        <Text style={styles.fieldLabel}>Default Currency (ISO 4217)</Text>
+        <View style={{ marginBottom: spacing.md }}>
+          <ChipSelector
+            options={SUPPORTED_CURRENCIES.slice(0, 10).map((c) => ({
+              value: c.code,
+              label: `${c.code} (${c.symbol.trim()})`,
+            }))}
+            selected={roomCurrDraft}
+            onSelect={setRoomCurrDraft}
+          />
+        </View>
+        <TextField
+          label="Timezone (IANA)"
+          value={roomTzDraft}
+          onChangeText={setRoomTzDraft}
+        />
+        <PrimaryButton label="Save Room Changes" onPress={handleSaveRoomInfo} />
+      </ModalSheet>
     </ScrollView>
   );
 }
@@ -345,6 +473,8 @@ const styles = StyleSheet.create({
     color: colors.textPrimary,
     marginBottom: spacing.sm,
   },
+  fieldLabel: { fontSize: 13, fontWeight: '700', color: colors.textPrimary, marginBottom: 6 },
+  btnPair: { flexDirection: 'row', gap: spacing.sm, marginTop: spacing.md },
   infoRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',

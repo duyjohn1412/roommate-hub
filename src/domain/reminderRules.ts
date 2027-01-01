@@ -1,4 +1,5 @@
 import type {
+  ChoreAssignment,
   Expense,
   ExpenseParticipant,
   NotificationRecord,
@@ -66,5 +67,53 @@ export function selectParticipantsForPaymentReminder(
     });
 
     return !recentlyReminded;
+  });
+}
+
+export interface ChoreDueSoonInput {
+  assignments: Pick<ChoreAssignment, 'id' | 'assigneeId' | 'status' | 'dueAt'>[];
+  existingNotifications: Pick<
+    NotificationRecord,
+    'recipientId' | 'type' | 'payload'
+  >[];
+  nowIso: string;
+  dueSoonHours: number;
+}
+
+/**
+ * P1 — Selects incomplete chore assignments due within `dueSoonHours` that have not
+ * already triggered a `chore_due_soon` notification for their assignee.
+ */
+export function selectChoresDueSoon(
+  input: ChoreDueSoonInput,
+): Pick<ChoreAssignment, 'id' | 'assigneeId' | 'status' | 'dueAt'>[] {
+  const { assignments, existingNotifications, nowIso, dueSoonHours } = input;
+  const nowMs = Date.parse(nowIso);
+  const windowMs = Math.max(1, dueSoonHours) * 60 * 60 * 1000;
+  if (!Number.isFinite(nowMs)) {
+    return [];
+  }
+
+  return assignments.filter((assignment) => {
+    if (assignment.status === 'completed' || assignment.status === 'overdue') {
+      return false;
+    }
+    const dueMs = Date.parse(assignment.dueAt);
+    if (!Number.isFinite(dueMs)) {
+      return false;
+    }
+    const remainingMs = dueMs - nowMs;
+    if (remainingMs <= 0 || remainingMs > windowMs) {
+      return false;
+    }
+
+    const alreadyAlerted = existingNotifications.some(
+      (n) =>
+        n.type === 'chore_due_soon' &&
+        n.recipientId === assignment.assigneeId &&
+        n.payload?.assignmentId === assignment.id,
+    );
+
+    return !alreadyAlerted;
   });
 }

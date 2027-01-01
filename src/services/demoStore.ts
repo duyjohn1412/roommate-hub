@@ -1,8 +1,15 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { canCompleteChore, deriveChoreStatus } from '../domain/choreRules';
+import {
+  buildNextChoreCycle,
+  canCompleteChore,
+  deriveChoreStatus,
+} from '../domain/choreRules';
 import { formatMinorUnits } from '../domain/currency';
 import { evaluateReceiptExtraction } from '../domain/receiptSchema';
-import { selectParticipantsForPaymentReminder } from '../domain/reminderRules';
+import {
+  selectChoresDueSoon,
+  selectParticipantsForPaymentReminder,
+} from '../domain/reminderRules';
 import {
   calculateEqualSplit,
   validateAndBuildCustomSplit,
@@ -22,6 +29,7 @@ import type {
   RoomStatusType,
 } from '../types/domain';
 import type {
+  CompleteChoreResult,
   CreateChoreInput,
   CreateExpenseInput,
   CreateRoomInput,
@@ -29,11 +37,11 @@ import type {
   ReminderCheckResult,
   RoommateRepository,
   ScanReceiptInput,
+  UpdateRoomInfoInput,
 } from './repository';
 
 const STORAGE_KEY = 'roommate_hub_demo_state_v2';
 
-// Lightweight neutral SVG/PNG-free placeholder URI for demo evidence when running without camera
 export const DEMO_SAMPLE_CHORE_PHOTO =
   'https://images.unsplash.com/photo-1581578731548-c64695cc6952?w=640&q=70';
 
@@ -185,7 +193,7 @@ export function createSeededDemoDatabase(): DemoDatabase {
       choreId: choreKitchen.id,
       roomId,
       assigneeId: 'user-kenji',
-      dueAt: isoOffsetHours(8),
+      dueAt: isoOffsetHours(4), // inside 6h chore_due_soon window
       status: 'assigned',
       completedAt: null,
       createdAt: isoOffsetHours(-24),
@@ -227,7 +235,6 @@ export function createSeededDemoDatabase(): DemoDatabase {
     },
   ];
 
-  // Expense 1: USD Grocery run (overdue so user can immediately test unpaid-only reminders!)
   const exp1Id = 'exp-groceries-usd';
   const exp1Split = calculateEqualSplit(5000, [
     'user-alex',
@@ -244,7 +251,6 @@ export function createSeededDemoDatabase(): DemoDatabase {
     updatedAt: s.userId === 'user-kenji' ? isoOffsetHours(-10) : isoOffsetHours(-60),
   }));
 
-  // Expense 2: JPY Ramen Night (zero-decimal currency demonstration)
   const exp2Id = 'exp-ramen-jpy';
   const exp2Split = calculateEqualSplit(4600, ['user-alex', 'user-kenji', 'user-an']);
   const exp2Participants: ExpenseParticipant[] = exp2Split.map((s) => ({
@@ -271,7 +277,7 @@ export function createSeededDemoDatabase(): DemoDatabase {
       discountMinor: 0,
       totalMinor: 5000,
       splitMethod: 'equal',
-      dueAt: isoOffsetHours(-6), // overdue to showcase unpaid-only reminders
+      dueAt: isoOffsetHours(-6),
       receiptStoragePath: null,
       receiptPreviewUrl: null,
       needsReview: false,
@@ -447,7 +453,7 @@ async function loadDb(): Promise<DemoDatabase> {
       memoryDb = JSON.parse(raw) as DemoDatabase;
       return memoryDb;
     } catch {
-      // fall through to re-seed
+      // fall through
     }
   }
   memoryDb = createSeededDemoDatabase();
@@ -481,11 +487,11 @@ function buildDemoReceiptPayload(preset: DemoReceiptPreset) {
     return {
       merchant: 'REWE Supermarket (blurry edge)',
       transaction_date: today,
-      currency_code: null, // intentionally missing to demonstrate Needs Review UI!
+      currency_code: null,
       subtotal_minor: 2450,
       tax_minor: 0,
       discount_minor: 0,
-      total_minor: 2680, // intentionally mismatched!
+      total_minor: 2680,
       items: [
         { name: 'Laundry detergent', quantity: 1, unit_price_minor: 1450, line_total_minor: 1450 },
         { name: 'Toilet paper (12 roll)', quantity: 1, unit_price_minor: 1000, line_total_minor: 1000 },
@@ -662,6 +668,55 @@ export const demoRepository: RoommateRepository = {
     return room;
   },
 
+  async updateRoomInfo(
+    roomId: string,
+    patch: UpdateRoomInfoInput,
+    actorId: string,
+  ): Promise<Room> {
+    const db = await loadDb();
+    const room = db.rooms.find((r) => r.id === roomId);
+    if (!room) throw new Error('Room not found');
+    if (patch.name !== undefined) room.name = patch.name.trim();
+    if (patch.description !== undefined) {
+      room.description = patch.description?.trim() || null;
+    }
+    if (patch.defaultCurrency !== undefined) {
+      room.defaultCurrency = patch.defaultCurrency.toUpperCase();
+    }
+    if (patch.timezone !== undefined) room.timezone = patch.timezone.trim() || 'UTC';
+    db.activityLogs.unshift({
+      id: makeId('act'),
+      roomId,
+      actorId,
+      eventType: 'room_updated',
+      entityType: 'room',
+      entityId: roomId,
+      summary: `${findProfileName(db, actorId)} updated room details (${room.defaultCurrency}, ${room.timezone})`,
+      createdAt: new Date().toISOString(),
+    });
+    await persistDb(db);
+    return room;
+  },
+
+  async leaveRoom(roomId: string, userId: string): Promise<void> {
+    const db = await loadDb();
+    const member = db.members.find((m) => m.roomId === roomId && m.userId === userId);
+    if (member) {
+      member.membershipStatus = 'left';
+      db.activityLogs.unshift({
+        id: makeId('act'),
+        roomId,
+        actorId: userId,
+        eventType: 'member_left',
+        entityType: 'room',
+        entityId: roomId,
+        summary: `${findProfileName(db, userId)} left the room`,
+        createdAt: new Date().toISOString(),
+      });
+      await persistDb(db);
+    }
+  },
+
   async updatePersonalStatus(
     roomId: string,
     userId: string,
@@ -826,7 +881,7 @@ export const demoRepository: RoommateRepository = {
     await persistDb(db);
   },
 
-  async completeChoreWithPhoto(input): Promise<ChoreAssignment> {
+  async completeChoreWithPhoto(input): Promise<CompleteChoreResult> {
     const db = await loadDb();
     const assignment = db.assignments.find((a) => a.id === input.assignmentId);
     if (!assignment) throw new Error('Chore assignment not found');
@@ -874,14 +929,11 @@ export const demoRepository: RoommateRepository = {
       createdAt: now,
     });
 
-    // Notify all other active room members (no approval needed!)
-    const others = db.members.filter(
-      (m) =>
-        m.roomId === assignment.roomId &&
-        m.membershipStatus === 'active' &&
-        m.userId !== input.actorId,
+    const activeMembers = db.members.filter(
+      (m) => m.roomId === assignment.roomId && m.membershipStatus === 'active',
     );
-    for (const member of others) {
+    for (const member of activeMembers) {
+      if (member.userId === input.actorId) continue;
       db.notifications.unshift({
         id: makeId('notif'),
         roomId: assignment.roomId,
@@ -895,13 +947,60 @@ export const demoRepository: RoommateRepository = {
       });
     }
 
+    // P1: Auto-spawn next cycle for rotation / recurring chores
+    let nextAssignment: ChoreAssignment | null = null;
+    if (chore) {
+      const nextPlan = buildNextChoreCycle({
+        chore,
+        completedAssignment: assignment,
+        activeMemberIds: activeMembers.map((m) => m.userId),
+        nowIso: now,
+      });
+      if (nextPlan) {
+        nextAssignment = {
+          id: makeId('assign'),
+          choreId: nextPlan.choreId,
+          roomId: nextPlan.roomId,
+          assigneeId: nextPlan.assigneeId,
+          dueAt: nextPlan.dueAt,
+          status: 'assigned',
+          completedAt: null,
+          createdAt: now,
+          updatedAt: now,
+          evidence: [],
+          chore,
+        };
+        db.assignments.push(nextAssignment);
+        db.notifications.unshift({
+          id: makeId('notif'),
+          roomId: assignment.roomId,
+          recipientId: nextPlan.assigneeId,
+          type: 'chore_assigned',
+          title: 'Next chore cycle scheduled',
+          body: `"${chore.title}" is now assigned to you (due ${new Date(nextPlan.dueAt).toLocaleDateString()}).`,
+          payload: { assignmentId: nextAssignment.id, choreId: chore.id },
+          readAt: null,
+          createdAt: now,
+        });
+        db.activityLogs.unshift({
+          id: makeId('act'),
+          roomId: assignment.roomId,
+          actorId: input.actorId,
+          eventType: 'chore_auto_scheduled',
+          entityType: 'chore_assignment',
+          entityId: nextAssignment.id,
+          summary: `Auto-scheduled next cycle of "${chore.title}" for ${findProfileName(db, nextPlan.assigneeId)}`,
+          createdAt: now,
+        });
+      }
+    }
+
     await persistDb(db);
-    return { ...assignment, chore };
+    return { completed: { ...assignment, chore }, nextAssignment };
   },
 
   async scanReceipt(input: ScanReceiptInput) {
-    // Brief simulated latency for realistic AI extraction UX
-    await new Promise((resolve) => setTimeout(resolve, 650));
+    await new Promise((resolve) => setTimeout(resolve, 600));
     const preset: DemoReceiptPreset = input.demoPreset ?? 'clean_usd';
     const raw = buildDemoReceiptPayload(preset);
     return evaluateReceiptExtraction(raw, {
@@ -912,7 +1011,6 @@ export const demoRepository: RoommateRepository = {
 
   async createExpense(input: CreateExpenseInput, actorId: string): Promise<Expense> {
     const db = await loadDb();
-    // Server-side integrity validation (matches RPC rules)
     const validatedShares = validateAndBuildCustomSplit(
       input.totalMinor,
       input.allocations,
@@ -1044,7 +1142,7 @@ export const demoRepository: RoommateRepository = {
       eventType: 'payment_status_updated',
       entityType: 'expense',
       entityId: targetExpense.id,
-      summary: `${findProfileName(db, input.actorId)} marked ${findProfileName(db, targetParticipant.userId)}'s share as ${input.newStatus.toUpperCase()} for "${targetExpense.title}"`,
+      summary: `${findProfileName(db, input.actorId)} recorded "${input.action.replace('_', ' ')}" for ${findProfileName(db, targetParticipant.userId)} on "${targetExpense.title}"`,
       createdAt: now,
     });
 
@@ -1078,6 +1176,7 @@ export const demoRepository: RoommateRepository = {
     const settings = db.settings.find((s) => s.roomId === roomId);
     const maxReminders = settings?.maxRemindersPerParticipant ?? 3;
     const cooldownHours = settings?.reminderCooldownHours ?? 24;
+    const dueSoonHours = settings?.choreDueSoonHours ?? 6;
 
     let choresMarkedOverdue = 0;
     for (const assignment of db.assignments) {
@@ -1088,6 +1187,34 @@ export const demoRepository: RoommateRepository = {
         assignment.updatedAt = nowIso;
         choresMarkedOverdue += 1;
       }
+    }
+
+    // P1: chore_due_soon alerts
+    const roomAssignments = db.assignments.filter((a) => a.roomId === roomId);
+    const dueSoonTargets = selectChoresDueSoon({
+      assignments: roomAssignments,
+      existingNotifications: db.notifications,
+      nowIso,
+      dueSoonHours,
+    });
+    let choresDueSoonAlerted = 0;
+    for (const assignment of dueSoonTargets) {
+      const fullAssignment = roomAssignments.find((a) => a.id === assignment.id);
+      const chore = fullAssignment
+        ? db.chores.find((c) => c.id === fullAssignment.choreId)
+        : undefined;
+      db.notifications.unshift({
+        id: makeId('notif'),
+        roomId,
+        recipientId: assignment.assigneeId,
+        type: 'chore_due_soon',
+        title: 'Chore due soon',
+        body: `"${chore?.title ?? 'Your chore'}" is due within ${dueSoonHours} hours.`,
+        payload: { assignmentId: assignment.id },
+        readAt: null,
+        createdAt: nowIso,
+      });
+      choresDueSoonAlerted += 1;
     }
 
     let remindersSent = 0;
@@ -1122,7 +1249,7 @@ export const demoRepository: RoommateRepository = {
       }
     }
 
-    if (remindersSent > 0 || choresMarkedOverdue > 0) {
+    if (remindersSent > 0 || choresMarkedOverdue > 0 || choresDueSoonAlerted > 0) {
       db.activityLogs.unshift({
         id: makeId('act'),
         roomId,
@@ -1130,12 +1257,12 @@ export const demoRepository: RoommateRepository = {
         eventType: 'reminder_job_ran',
         entityType: 'room',
         entityId: roomId,
-        summary: `Reminder check: sent ${remindersSent} unpaid reminder(s), flagged ${choresMarkedOverdue} overdue chore(s)`,
+        summary: `Reminder check: ${remindersSent} unpaid reminder(s), ${choresDueSoonAlerted} due-soon chore alert(s), ${choresMarkedOverdue} overdue chore(s)`,
         createdAt: nowIso,
       });
     }
 
     await persistDb(db);
-    return { choresMarkedOverdue, remindersSent };
+    return { choresMarkedOverdue, choresDueSoonAlerted, remindersSent };
   },
 };
