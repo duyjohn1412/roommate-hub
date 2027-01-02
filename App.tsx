@@ -5,6 +5,7 @@ import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Ionicons } from '@expo/vector-icons';
 import { AppProvider, useApp } from './src/context/AppContext';
+import { LanguageProvider, useI18n } from './src/context/LanguageContext';
 import { MemberSwitcherBanner } from './src/components/MemberSwitcherBanner';
 import { AuthScreen } from './src/screens/AuthScreen';
 import { RoomOnboardingScreen } from './src/screens/RoomOnboardingScreen';
@@ -24,6 +25,7 @@ const queryClient = new QueryClient();
 
 function MainShell() {
   const { stage, mode, snapshot, currentUserId, switchDemoUser } = useApp();
+  const { t } = useI18n();
   const [activeTab, setActiveTab] = useState<MainTabKey>('home');
   const [notificationsOpen, setNotificationsOpen] = useState(false);
 
@@ -79,7 +81,7 @@ function MainShell() {
       >
         <SafeAreaView style={styles.modalSafe} edges={['top', 'bottom']}>
           <View style={styles.modalTopBar}>
-            <Text style={styles.modalTitle}>Notifications & Activity</Text>
+            <Text style={styles.modalTitle}>{t.room.notificationsTitle}</Text>
             <TouchableOpacity
               onPress={() => setNotificationsOpen(false)}
               style={styles.closeBtn}
@@ -98,10 +100,12 @@ export default function App() {
   return (
     <SafeAreaProvider>
       <QueryClientProvider client={queryClient}>
-        <AppProvider>
-          <StatusBar style="dark" />
-          <MainShell />
-        </AppProvider>
+        <LanguageProvider>
+          <AppProvider>
+            <StatusBar style="dark" />
+            <MainShell />
+          </AppProvider>
+        </LanguageProvider>
       </QueryClientProvider>
     </SafeAreaProvider>
   );

@@ -11,10 +11,12 @@ import {
 import * as Clipboard from 'expo-clipboard';
 import { Ionicons } from '@expo/vector-icons';
 import { useApp } from '../context/AppContext';
+import { useI18n } from '../context/LanguageContext';
 import { strings } from '../lib/i18n';
 import {
   AvatarCircle,
   Card,
+  ChipSelector,
   ModalSheet,
   PrimaryButton,
   SecondaryButton,
@@ -32,6 +34,7 @@ export function RoomScreen({
   onOpenNotifications: () => void;
 }) {
   const { snapshot, currentUserId, repository, refresh, signOut } = useApp();
+  const { language, setLanguage, languages, t } = useI18n();
   const [refreshing, setRefreshing] = useState(false);
   const [copied, setCopied] = useState(false);
   const [rulesModalOpen, setRulesModalOpen] = useState(false);
@@ -204,6 +207,20 @@ export function RoomScreen({
         </Card>
 
         <SectionTitle
+          title={t.room.languageTitle}
+          subtitle={t.room.languageSubtitle}
+        />
+        <Card>
+          <ChipSelector
+            options={languages.map((l) => ({ value: l.code, label: l.label }))}
+            selected={language}
+            onSelect={(code) => {
+              setLanguage(code).catch(() => {});
+            }}
+          />
+        </Card>
+
+        <SectionTitle
           title="Alerts, Activity & Settings"
           subtitle="Overdue reminders, room log, and preferences"
         />
@@ -211,15 +228,15 @@ export function RoomScreen({
           <SecondaryButton
             label={
               unreadCount > 0
-                ? `Open Notifications & Settings (${unreadCount} unread)`
-                : 'Open Notifications & Settings'
+                ? `${t.room.notificationsTitle} (${unreadCount} unread)`
+                : t.room.notificationsTitle
             }
             icon="notifications-outline"
             onPress={onOpenNotifications}
             style={{ marginBottom: spacing.sm }}
           />
           <SecondaryButton
-            label={strings.tabs.room === 'Room' ? 'Sign Out' : 'Sign Out'}
+            label={t.room.signOut}
             icon="log-out-outline"
             danger
             onPress={signOut}

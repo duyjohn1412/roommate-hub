@@ -1,6 +1,7 @@
 import React from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { useI18n } from '../../context/LanguageContext';
 import { welcomeColors } from '../welcome/welcomeTokens';
 
 export type MainTabKey = 'home' | 'chores' | 'split' | 'chat' | 'room';
@@ -58,12 +59,15 @@ export function BottomNavigation({
   unreadChatCount,
   onSelectTab,
 }: BottomNavigationProps) {
+  const { t } = useI18n();
+
   return (
     <View style={styles.bar}>
       {TABS.map((tab) => {
         const active = tab.key === activeTab;
         const iconName = active ? tab.activeIcon : tab.inactiveIcon;
         const color = active ? welcomeColors.teal : welcomeColors.secondaryText;
+        const label = t.tabs[tab.key];
 
         return (
           <TouchableOpacity
@@ -73,7 +77,7 @@ export function BottomNavigation({
             onPress={() => onSelectTab(tab.key)}
             accessibilityRole="tab"
             accessibilityState={{ selected: active }}
-            accessibilityLabel={tab.label}
+            accessibilityLabel={label}
           >
             <View style={styles.iconContainer}>
               <Ionicons name={iconName} size={22} color={color} />
@@ -82,7 +86,7 @@ export function BottomNavigation({
               ) : null}
             </View>
             <Text style={[styles.label, active && styles.labelActive]}>
-              {tab.label}
+              {label}
             </Text>
           </TouchableOpacity>
         );

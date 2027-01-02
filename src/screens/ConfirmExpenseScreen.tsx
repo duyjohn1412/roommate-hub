@@ -109,7 +109,10 @@ export function ConfirmExpenseScreen({
             quantity: item.quantity,
             unitPriceMinor: item.unitPriceMinor,
             lineTotalMinor: item.lineTotalMinor,
-            assignedUserIds: split.selectedParticipantIds,
+            assignedUserIds:
+              split.splitMethod === 'item_based' && split.itemAssignees?.[item.id]?.length
+                ? split.itemAssignees[item.id]
+                : split.selectedParticipantIds,
           })),
           allocations: split.allocations,
         },
@@ -185,7 +188,11 @@ export function ConfirmExpenseScreen({
                 <Text style={styles.detailValue}>
                   {split.splitMethod === 'equal'
                     ? 'Split equally'
-                    : 'Custom amounts'}
+                    : split.splitMethod === 'custom'
+                      ? 'Custom amounts'
+                      : split.splitMethod === 'percentage'
+                        ? 'Percentage (%)'
+                        : 'By item'}
                 </Text>
               </View>
               <View style={styles.detailRow}>

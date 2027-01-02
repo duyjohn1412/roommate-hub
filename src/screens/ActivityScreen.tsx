@@ -11,6 +11,7 @@ import {
 import * as Clipboard from 'expo-clipboard';
 import { Ionicons } from '@expo/vector-icons';
 import { useApp } from '../context/AppContext';
+import { useI18n } from '../context/LanguageContext';
 import { SUPPORTED_CURRENCIES } from '../domain/currency';
 import {
   Card,
@@ -38,6 +39,7 @@ export function ActivityScreen() {
     leaveActiveRoom,
     signOut,
   } = useApp();
+  const { language, setLanguage, languages, t } = useI18n();
 
   const [tab, setTab] = useState<SectionTab>('notifications');
   const [refreshing, setRefreshing] = useState(false);
@@ -308,6 +310,18 @@ export function ActivityScreen() {
 
       {tab === 'settings' ? (
         <>
+          <Card>
+            <Text style={styles.cardHeading}>{t.room.languageTitle}</Text>
+            <Text style={styles.modeInfo}>{t.room.languageSubtitle}</Text>
+            <ChipSelector
+              options={languages.map((l) => ({ value: l.code, label: l.label }))}
+              selected={language}
+              onSelect={(code) => {
+                setLanguage(code).catch(() => {});
+              }}
+            />
+          </Card>
+
           <Card>
             <Text style={styles.cardHeading}>Room Configuration</Text>
             <InfoRow label="Room Name" value={room.name} />

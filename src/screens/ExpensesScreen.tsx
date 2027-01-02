@@ -14,6 +14,12 @@ import {
 import * as ImagePicker from 'expo-image-picker';
 import { Ionicons } from '@expo/vector-icons';
 import { useApp } from '../context/AppContext';
+import { useI18n } from '../context/LanguageContext';
+import {
+  buildCurrencyExpenseSummaries,
+  buildRecurringSpendForecast,
+  computeRoommateGamification,
+} from '../domain/analyticsAndGamification';
 import {
   formatMinorUnits,
   minorToInputString,
@@ -28,7 +34,7 @@ import {
   validateAndBuildCustomSplit,
   type SplitAllocation,
 } from '../domain/splitEngine';
-import { strings } from '../lib/i18n';
+import { triggerLocalPushNotification } from '../lib/pushNotifications';
 import type { DemoReceiptPreset } from '../services';
 import type {
   Expense,
@@ -74,9 +80,12 @@ interface EditableItem {
 }
 
 type ExpenseFilter = 'all' | 'unpaid' | 'paid';
+type SplitViewTab = 'expenses' | 'insights';
 
 export function ExpensesScreen() {
   const { snapshot, currentUserId, repository, mode, refresh } = useApp();
+  const { t } = useI18n();
+  const [activeView, setActiveView] = useState<SplitViewTab>('expenses');
   const [refreshing, setRefreshing] = useState(false);
   const [sendingReminders, setSendingReminders] = useState(false);
 
@@ -130,10 +139,23 @@ export function ExpensesScreen() {
 
   if (!snapshot || !currentUserId) return null;
 
-  const { room, members, expenses } = snapshot;
+  const { room, members, expenses, assignments } = snapshot;
   const memberMap = useMemo(
     () => new Map(members.map((m) => [m.userId, m])),
     [members],
+  );
+
+  const currencySummaries = useMemo(
+    () => buildCurrencyExpenseSummaries(expenses),
+    [expenses],
+  );
+  const forecasts = useMemo(
+    () => buildRecurringSpendForecast(expenses, members.length),
+    [expenses, members.length],
+  );
+  const leaderboard = useMemo(
+    () => computeRoommateGamification(members, assignments, expenses),
+    [members, assignments, expenses],
   );
 
   const filteredAllExpenses = useMemo(() => {
@@ -184,6 +206,12 @@ export function ExpensesScreen() {
     try {
       const res = await repository.runOverdueReminderCheck(room.id);
       await refresh();
+      if (res.remindersSent > 0) {
+        await triggerLocalPushNotification({
+          title: 'Payment Reminders Sent',
+          body: `Sent ${res.remindersSent} reminder(s) for unpaid shares in ${room.name}.`,
+        });
+      }
       Alert.alert(
         'Payment Reminders Checked',
         res.remindersSent > 0
@@ -557,33 +585,294 @@ export function ExpensesScreen() {
             memberCount={members.length}
           />
 
-          {/* SECTION B — PRIMARY ACTION CARD */}
-          <ReceiptScanCard
-            onScanReceipt={openScanFlow}
-            onAddManual={openManualFlow}
-          />
+          {/* Segmented View Toggle: Expenses | Insights & Forecast */}
+          <View style={styles.viewToggle}>
+            <TouchableOpacity
+              style={[
+                styles.viewToggleBtn,
+                activeView === 'expenses' && styles.viewToggleBtnActive,
+              ]}
+              onPress={() => setActiveView('expenses')}
+              activeOpacity={0.85}
+            >
+              <Ionicons
+                name="receipt-outline"
+                size={15}
+                color={activeView === 'expenses' ? colors.white : colors.textSecondary}
+              />
+              <Text
+                style={[
+                  styles.viewToggleText,
+                  activeView === 'expenses' && styles.viewToggleTextActive,
+                ]}
+              >
+                {t.split.expensesTab}
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[
+                styles.viewToggleBtn,
+                activeView === 'insights' && styles.viewToggleBtnActive,
+              ]}
+              onPress={() => setActiveView('insights')}
+              activeOpacity={0.85}
+            >
+              <Ionicons
+                name="trending-up-outline"
+                size={15}
+                color={activeView === 'insights' ? colors.white : colors.textSecondary}
+              />
+              <Text
+                style={[
+                  styles.viewToggleText,
+                  activeView === 'insights' && styles.viewToggleTextActive,
+                ]}
+              >
+                {t.split.insightsTab}
+              </Text>
+            </TouchableOpacity>
+          </View>
 
-          {/* SECTION C — RECENT EXPENSES (Latest 3 real expenses) */}
-          <RecentExpensesSection
-            expenses={expenses}
-            members={members}
-            onPressExpense={(exp) => setSelectedExpense(exp)}
-            onViewAll={() => {
-              setExpenseFilter('all');
-              setAllExpensesOpen(true);
-            }}
-          />
+          {activeView === 'expenses' ? (
+            <>
+              {/* SECTION B — PRIMARY ACTION CARD */}
+              <ReceiptScanCard
+                onScanReceipt={openScanFlow}
+                onAddManual={openManualFlow}
+              />
 
-          {/* SECTION D — PAYMENT REMINDERS */}
-          <PaymentRemindersCard
-            expenses={expenses}
-            sendingReminders={sendingReminders}
-            onViewUnpaid={() => {
-              setExpenseFilter('unpaid');
-              setAllExpensesOpen(true);
-            }}
-            onSendReminders={handleSendReminders}
-          />
+              {/* SECTION C — RECENT EXPENSES (Latest 3 real expenses) */}
+              <RecentExpensesSection
+                expenses={expenses}
+                members={members}
+                onPressExpense={(exp) => setSelectedExpense(exp)}
+                onViewAll={() => {
+                  setExpenseFilter('all');
+                  setAllExpensesOpen(true);
+                }}
+              />
+
+              {/* SECTION D — PAYMENT REMINDERS */}
+              <PaymentRemindersCard
+                expenses={expenses}
+                sendingReminders={sendingReminders}
+                onViewUnpaid={() => {
+                  setExpenseFilter('unpaid');
+                  setAllExpensesOpen(true);
+                }}
+                onSendReminders={handleSendReminders}
+              />
+            </>
+          ) : (
+            <View style={{ gap: spacing.md }}>
+              {/* Card 1: Spending Summary & Charts */}
+              <Card>
+                <Text style={styles.sectionLabel}>{t.split.summaryTitle}</Text>
+                {currencySummaries.length === 0 ? (
+                  <EmptyState
+                    icon="bar-chart-outline"
+                    title="No spending data yet"
+                    message="Add or scan an expense to unlock currency-accurate charts."
+                  />
+                ) : (
+                  currencySummaries.map((summary, sIdx) => (
+                    <View
+                      key={summary.currencyCode}
+                      style={sIdx > 0 ? { marginTop: spacing.lg } : undefined}
+                    >
+                      <View style={styles.summaryHeaderRow}>
+                        <Text style={styles.summaryBigTotal}>
+                          {formatMinorUnits(summary.totalMinor, summary.currencyCode)}
+                        </Text>
+                        <StatusBadge
+                          label={`${summary.currencyCode} · ${summary.collectedPercent}% paid`}
+                          tone={summary.collectedPercent === 100 ? 'success' : 'info'}
+                        />
+                      </View>
+                      <View style={styles.progressTrack}>
+                        <View
+                          style={[
+                            styles.progressFill,
+                            { width: `${summary.collectedPercent}%` },
+                          ]}
+                        />
+                      </View>
+                      <View style={styles.summarySplitRow}>
+                        <Text style={styles.summaryPaidText}>
+                          Paid: {formatMinorUnits(summary.paidMinor, summary.currencyCode)}
+                        </Text>
+                        <Text style={styles.summaryUnpaidText}>
+                          Unpaid: {formatMinorUnits(summary.unpaidMinor, summary.currencyCode)}
+                        </Text>
+                      </View>
+
+                      <View style={styles.chartDivider} />
+                      {summary.perMember.map((row) => {
+                        const name =
+                          memberMap.get(row.userId)?.profile.displayName ?? 'Roommate';
+                        const maxShare = Math.max(
+                          1,
+                          ...summary.perMember.map((m) => m.shareMinor),
+                        );
+                        const sharePct = Math.round((row.shareMinor / maxShare) * 100);
+                        const paidRatio =
+                          row.shareMinor > 0
+                            ? Math.round((row.paidMinor / row.shareMinor) * 100)
+                            : 0;
+                        return (
+                          <View key={row.userId} style={styles.barItem}>
+                            <View style={styles.barLabelRow}>
+                              <Text style={styles.barName}>
+                                {name}
+                                {row.userId === currentUserId ? ' (You)' : ''}
+                              </Text>
+                              <Text style={styles.barValue}>
+                                {formatMinorUnits(row.paidMinor, summary.currencyCode)} /{' '}
+                                {formatMinorUnits(row.shareMinor, summary.currencyCode)}
+                              </Text>
+                            </View>
+                            <View style={styles.barOuter}>
+                              <View style={[styles.barShare, { width: `${sharePct}%` }]}>
+                                <View
+                                  style={[styles.barPaid, { width: `${paidRatio}%` }]}
+                                />
+                              </View>
+                            </View>
+                          </View>
+                        );
+                      })}
+                    </View>
+                  ))
+                )}
+              </Card>
+
+              {/* Card 2: 30-Day Recurring Spend Forecast */}
+              <Card>
+                <Text style={styles.sectionLabel}>{t.split.forecastTitle}</Text>
+                <Text style={styles.subHint}>{t.split.forecastSubtitle}</Text>
+                {forecasts.length === 0 ? (
+                  <Text style={styles.subHint}>
+                    Record expenses to calculate a 30-day projection.
+                  </Text>
+                ) : (
+                  forecasts.map((fc) => (
+                    <View key={fc.currencyCode} style={styles.forecastBlock}>
+                      <View style={styles.summaryHeaderRow}>
+                        <Text style={styles.forecastCurr}>{fc.currencyCode}</Text>
+                        <StatusBadge
+                          label={`${fc.confidence.toUpperCase()} confidence`}
+                          tone={
+                            fc.confidence === 'high'
+                              ? 'success'
+                              : fc.confidence === 'medium'
+                                ? 'info'
+                                : 'warning'
+                          }
+                        />
+                      </View>
+                      <View style={styles.forecastStatsRow}>
+                        <View style={styles.forecastStatBox}>
+                          <Text style={styles.forecastStatLabel}>
+                            {t.split.projected30Days}
+                          </Text>
+                          <Text style={styles.forecastStatValue}>
+                            {formatMinorUnits(
+                              fc.projected30DayTotalMinor,
+                              fc.currencyCode,
+                            )}
+                          </Text>
+                        </View>
+                        <View style={styles.forecastStatBox}>
+                          <Text style={styles.forecastStatLabel}>
+                            {t.split.projectedPerMember}
+                          </Text>
+                          <Text style={styles.forecastStatValue}>
+                            {formatMinorUnits(
+                              fc.projectedPerMemberMinor,
+                              fc.currencyCode,
+                            )}
+                          </Text>
+                        </View>
+                      </View>
+                      {fc.topCategories.length > 0 ? (
+                        <View style={{ marginTop: 8, gap: 4 }}>
+                          <Text style={styles.fieldLabel}>Top recurring items</Text>
+                          {fc.topCategories.map((cat) => (
+                            <View key={cat.label} style={styles.allocRow}>
+                              <Text style={styles.barName} numberOfLines={1}>
+                                • {cat.label} ({cat.count}x)
+                              </Text>
+                              <Text style={styles.barValue}>
+                                {formatMinorUnits(cat.totalMinor, fc.currencyCode)}
+                              </Text>
+                            </View>
+                          ))}
+                        </View>
+                      ) : null}
+                    </View>
+                  ))
+                )}
+              </Card>
+
+              {/* Card 3: Roommate Gamification Leaderboard */}
+              <Card>
+                <Text style={styles.sectionLabel}>{t.split.gamificationTitle}</Text>
+                <Text style={styles.subHint}>{t.split.gamificationSubtitle}</Text>
+                {leaderboard.map((entry, idx) => (
+                  <View
+                    key={entry.userId}
+                    style={[
+                      styles.leaderRow,
+                      idx < leaderboard.length - 1 && styles.leaderDivider,
+                    ]}
+                  >
+                    <View style={styles.rankBadge}>
+                      <Text style={styles.rankText}>#{idx + 1}</Text>
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.leaderName}>
+                        {entry.displayName}
+                        {entry.userId === currentUserId ? ' (You)' : ''}
+                      </Text>
+                      <Text style={styles.leaderMeta}>
+                        {entry.completedChores} chores ({entry.onTimeChores} on-time) ·{' '}
+                        {entry.paidShares} paid
+                        {entry.verifiedShares > 0
+                          ? ` (${entry.verifiedShares} verified)`
+                          : ''}
+                      </Text>
+                      {entry.badges.length > 0 ? (
+                        <View style={styles.badgeWrap}>
+                          {entry.badges.map((b) => (
+                            <View
+                              key={b.id}
+                              style={[
+                                styles.miniBadge,
+                                b.id === 'room_mvp' && styles.miniBadgeMvp,
+                              ]}
+                            >
+                              <Text
+                                style={[
+                                  styles.miniBadgeText,
+                                  b.id === 'room_mvp' && styles.miniBadgeMvpText,
+                                ]}
+                              >
+                                {b.label}
+                              </Text>
+                            </View>
+                          ))}
+                        </View>
+                      ) : null}
+                    </View>
+                    <View style={{ alignItems: 'flex-end' }}>
+                      <Text style={styles.leaderPts}>{entry.points}</Text>
+                      <Text style={styles.leaderPtsUnit}>{t.split.points}</Text>
+                    </View>
+                  </View>
+                ))}
+              </Card>
+            </View>
+          )}
         </View>
       </ScrollView>
 
@@ -1155,7 +1444,7 @@ export function ExpensesScreen() {
 
             <View style={styles.noteBanner}>
               <Ionicons name="shield-checkmark-outline" size={16} color={colors.info} />
-              <Text style={styles.noteText}>{strings.paymentSelfReportNote}</Text>
+              <Text style={styles.noteText}>{t.paymentSelfReportNote}</Text>
             </View>
 
             {selectedExpense.receiptPreviewUrl ? (
@@ -1552,4 +1841,139 @@ const styles = StyleSheet.create({
   },
   auditText: { fontSize: 13, color: colors.textPrimary },
   auditTime: { fontSize: 11, color: colors.textMuted, marginTop: 2 },
+  viewToggle: {
+    flexDirection: 'row',
+    backgroundColor: colors.surfaceMuted,
+    borderRadius: radii.pill,
+    padding: 4,
+    gap: 4,
+    marginBottom: spacing.md,
+  },
+  viewToggleBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 9,
+    borderRadius: radii.pill,
+  },
+  viewToggleBtnActive: {
+    backgroundColor: colors.primary,
+  },
+  viewToggleText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: colors.textSecondary,
+  },
+  viewToggleTextActive: {
+    color: colors.white,
+  },
+  summaryHeaderRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    gap: 8,
+  },
+  forecastBlock: {
+    marginTop: spacing.sm,
+    padding: spacing.md,
+    borderRadius: radii.md,
+    backgroundColor: colors.surfaceMuted,
+  },
+  forecastCurr: {
+    fontSize: 14,
+    fontWeight: '800',
+    color: colors.primaryDark,
+  },
+  forecastStatsRow: {
+    flexDirection: 'row',
+    gap: spacing.sm,
+    marginTop: spacing.sm,
+  },
+  forecastStatBox: {
+    flex: 1,
+    backgroundColor: colors.white,
+    borderRadius: radii.sm,
+    padding: spacing.sm,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  forecastStatLabel: {
+    fontSize: 11,
+    color: colors.textSecondary,
+    fontWeight: '600',
+  },
+  forecastStatValue: {
+    fontSize: 17,
+    fontWeight: '800',
+    color: colors.primaryDark,
+    marginTop: 2,
+  },
+  leaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingVertical: 10,
+  },
+  leaderDivider: {
+    borderBottomWidth: 1,
+    borderBottomColor: colors.surfaceMuted,
+  },
+  rankBadge: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: colors.primarySoft,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  rankText: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: colors.primary,
+  },
+  leaderName: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: colors.textPrimary,
+  },
+  leaderMeta: {
+    fontSize: 11.5,
+    color: colors.textSecondary,
+    marginTop: 2,
+  },
+  badgeWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 4,
+    marginTop: 6,
+  },
+  miniBadge: {
+    backgroundColor: colors.infoBg,
+    borderRadius: radii.pill,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+  },
+  miniBadgeMvp: {
+    backgroundColor: colors.warningBg,
+  },
+  miniBadgeText: {
+    fontSize: 10.5,
+    fontWeight: '700',
+    color: colors.info,
+  },
+  miniBadgeMvpText: {
+    color: colors.warning,
+  },
+  leaderPts: {
+    fontSize: 19,
+    fontWeight: '800',
+    color: colors.primary,
+  },
+  leaderPtsUnit: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: colors.textMuted,
+  },
 });

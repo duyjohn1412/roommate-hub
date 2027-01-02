@@ -17,19 +17,21 @@ import {
 import type { ReviewedReceiptDraft } from '../domain/receiptReview';
 import {
   calculateEqualSplit,
+  calculateItemBasedSplit,
+  calculatePercentageSplit,
   sumAllocations,
   validateAndBuildCustomSplit,
   type SplitAllocation,
 } from '../domain/splitEngine';
-import type { RoomMember } from '../types/domain';
+import type { RoomMember, SplitMethod } from '../types/domain';
 import { EmptyState, PrimaryButton } from '../components/ui';
-
-export type SimpleSplitMethod = 'equal' | 'custom';
 
 export interface SplitConfigDraft {
   selectedParticipantIds: string[];
-  splitMethod: SimpleSplitMethod;
+  splitMethod: SplitMethod;
   customInputs: Record<string, string>;
+  percentInputs?: Record<string, string>;
+  itemAssignees?: Record<string, string[]>;
   allocations: SplitAllocation[];
 }
 
@@ -66,12 +68,28 @@ export function SplitExpenseScreen({
     return members.map((m) => m.userId);
   });
 
-  const [splitMethod, setSplitMethod] = useState<SimpleSplitMethod>(
+  const [splitMethod, setSplitMethod] = useState<SplitMethod>(
     initialSplit?.splitMethod ?? 'equal',
   );
 
   const [customInputs, setCustomInputs] = useState<Record<string, string>>(
     initialSplit?.customInputs ?? {},
+  );
+
+  const [percentInputs, setPercentInputs] = useState<Record<string, string>>(
+    initialSplit?.percentInputs ?? {},
+  );
+
+  const [itemAssignees, setItemAssignees] = useState<Record<string, string[]>>(
+    () => {
+      if (initialSplit?.itemAssignees) return initialSplit.itemAssignees;
+      const seeded: Record<string, string[]> = {};
+      const allIds = members.map((m) => m.userId);
+      for (const item of draft.items) {
+        seeded[item.id] = [...allIds];
+      }
+      return seeded;
+    },
   );
 
   const [formError, setFormError] = useState<string | null>(null);
@@ -103,6 +121,51 @@ export function SplitExpenseScreen({
       if (splitMethod === 'equal') {
         const allocations = calculateEqualSplit(
           draft.totalMinor,
+          selectedParticipantIds,
+        );
+        return {
+          allocations,
+          error: null,
+          allocatedTotalMinor: sumAllocations(allocations),
+        };
+      }
+
+      if (splitMethod === 'percentage') {
+        const entries = selectedParticipantIds.map((userId) => ({
+          userId,
+          percentage: Number.parseFloat((percentInputs[userId] ?? '').trim() || '0'),
+        }));
+        const allocations = calculatePercentageSplit(draft.totalMinor, entries);
+        return {
+          allocations,
+          error: null,
+          allocatedTotalMinor: sumAllocations(allocations),
+        };
+      }
+
+      if (splitMethod === 'item_based') {
+        const splitItems = draft.items
+          .filter((item) => item.lineTotalMinor > 0)
+          .map((item) => {
+            const assigned = (itemAssignees[item.id] ?? selectedParticipantIds).filter(
+              (id) => validMemberIds.has(id),
+            );
+            return {
+              id: item.id,
+              lineTotalMinor: item.lineTotalMinor,
+              assignedUserIds: assigned.length > 0 ? assigned : selectedParticipantIds,
+            };
+          });
+        if (splitItems.length === 0) {
+          return {
+            allocations: [],
+            error: 'No receipt line items found. Add items in Review or pick another split method.',
+            allocatedTotalMinor: 0,
+          };
+        }
+        const allocations = calculateItemBasedSplit(
+          draft.totalMinor,
+          splitItems,
           selectedParticipantIds,
         );
         return {
@@ -157,6 +220,10 @@ export function SplitExpenseScreen({
     selectedParticipantIds,
     splitMethod,
     customInputs,
+    percentInputs,
+    itemAssignees,
+    validMemberIds,
+    draft.items,
     draft.totalMinor,
     draft.currencyCode,
   ]);
@@ -165,6 +232,8 @@ export function SplitExpenseScreen({
     selectedParticipantIds,
     splitMethod,
     customInputs,
+    percentInputs,
+    itemAssignees,
     allocations: splitResult.allocations,
   });
 
@@ -177,10 +246,21 @@ export function SplitExpenseScreen({
     );
   };
 
-  const handleSelectMethod = (method: SimpleSplitMethod) => {
+  const handleToggleItemAssignee = (itemId: string, userId: string) => {
+    setFormError(null);
+    setItemAssignees((prev) => {
+      const current = prev[itemId] ?? selectedParticipantIds;
+      const exists = current.includes(userId);
+      const next = exists
+        ? current.filter((id) => id !== userId)
+        : [...current, userId];
+      return { ...prev, [itemId]: next };
+    });
+  };
+
+  const handleSelectMethod = (method: SplitMethod) => {
     setFormError(null);
     if (method === 'custom' && splitMethod !== 'custom') {
-      // Pre-fill custom inputs from current equal split if empty
       const hasAnyCustom = selectedParticipantIds.some(
         (id) => (customInputs[id] ?? '').trim().length > 0,
       );
@@ -198,6 +278,37 @@ export function SplitExpenseScreen({
         }
         setCustomInputs(seeded);
       }
+    }
+    if (method === 'percentage' && splitMethod !== 'percentage') {
+      const hasAnyPct = selectedParticipantIds.some(
+        (id) => (percentInputs[id] ?? '').trim().length > 0,
+      );
+      if (!hasAnyPct && selectedParticipantIds.length > 0) {
+        const count = selectedParticipantIds.length;
+        const baseBp = Math.floor(10000 / count);
+        let remBp = 10000 - baseBp * count;
+        const seeded: Record<string, string> = { ...percentInputs };
+        for (const uid of selectedParticipantIds) {
+          const bp = baseBp + (remBp > 0 ? 1 : 0);
+          if (remBp > 0) remBp -= 1;
+          seeded[uid] = (bp / 100).toFixed(2).replace(/\.00$/, '');
+        }
+        setPercentInputs(seeded);
+      }
+    }
+    if (method === 'item_based' && splitMethod !== 'item_based') {
+      setItemAssignees((prev) => {
+        const next = { ...prev };
+        for (const item of draft.items) {
+          if (!next[item.id] || next[item.id].length === 0) {
+            next[item.id] =
+              selectedParticipantIds.length > 0
+                ? [...selectedParticipantIds]
+                : members.map((m) => m.userId);
+          }
+        }
+        return next;
+      });
     }
     setSplitMethod(method);
   };
@@ -368,7 +479,7 @@ export function SplitExpenseScreen({
           <View style={styles.card}>
             <Text style={styles.sectionTitle}>Split method</Text>
 
-            <View style={styles.methodRow}>
+            <View style={styles.methodGrid}>
               <TouchableOpacity
                 activeOpacity={0.85}
                 onPress={() => handleSelectMethod('equal')}
@@ -388,7 +499,7 @@ export function SplitExpenseScreen({
                     splitMethod === 'equal' && styles.methodTitleActive,
                   ]}
                 >
-                  Split equally
+                  Equal (P0)
                 </Text>
                 <Text style={styles.methodDesc}>
                   Evenly across selected members
@@ -414,13 +525,152 @@ export function SplitExpenseScreen({
                     splitMethod === 'custom' && styles.methodTitleActive,
                   ]}
                 >
-                  Custom amounts
+                  Custom (P0)
                 </Text>
                 <Text style={styles.methodDesc}>
-                  Enter exact share per person
+                  Exact share per person
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                activeOpacity={0.85}
+                onPress={() => handleSelectMethod('percentage')}
+                style={[
+                  styles.methodCard,
+                  splitMethod === 'percentage' && styles.methodCardActive,
+                ]}
+              >
+                <Ionicons
+                  name="pie-chart-outline"
+                  size={20}
+                  color={splitMethod === 'percentage' ? '#0D9488' : '#64748B'}
+                />
+                <Text
+                  style={[
+                    styles.methodTitle,
+                    splitMethod === 'percentage' && styles.methodTitleActive,
+                  ]}
+                >
+                  Percentage (P1)
+                </Text>
+                <Text style={styles.methodDesc}>
+                  Split by % (total = 100%)
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                activeOpacity={0.85}
+                onPress={() => handleSelectMethod('item_based')}
+                style={[
+                  styles.methodCard,
+                  splitMethod === 'item_based' && styles.methodCardActive,
+                ]}
+              >
+                <Ionicons
+                  name="list-outline"
+                  size={20}
+                  color={splitMethod === 'item_based' ? '#0D9488' : '#64748B'}
+                />
+                <Text
+                  style={[
+                    styles.methodTitle,
+                    splitMethod === 'item_based' && styles.methodTitleActive,
+                  ]}
+                >
+                  By Item (P1)
+                </Text>
+                <Text style={styles.methodDesc}>
+                  Assign each receipt item
                 </Text>
               </TouchableOpacity>
             </View>
+
+            {splitMethod === 'percentage' && selectedParticipantIds.length > 0 ? (
+              <View style={styles.customInputsList}>
+                {selectedParticipantIds.map((userId) => {
+                  const member = memberMap.get(userId);
+                  if (!member) return null;
+                  return (
+                    <View key={userId} style={styles.customInputRow}>
+                      <Text style={styles.customName}>
+                        {member.profile.displayName}
+                        {userId === currentUserId ? ' (You)' : ''}
+                      </Text>
+                      <View style={styles.customInputBox}>
+                        <TextInput
+                          style={styles.customInput}
+                          value={percentInputs[userId] ?? ''}
+                          onChangeText={(val) => {
+                            setFormError(null);
+                            setPercentInputs((prev) => ({
+                              ...prev,
+                              [userId]: val,
+                            }));
+                          }}
+                          keyboardType="decimal-pad"
+                          placeholder="0"
+                          placeholderTextColor="#94A3B8"
+                        />
+                        <Text style={styles.percentTag}>%</Text>
+                      </View>
+                    </View>
+                  );
+                })}
+              </View>
+            ) : null}
+
+            {splitMethod === 'item_based' ? (
+              <View style={styles.itemSplitList}>
+                {draft.items.length === 0 ? (
+                  <Text style={styles.emptyBreakdownText}>
+                    No receipt line items were detected. Go back to Review to add items, or choose Equal / Custom / Percentage.
+                  </Text>
+                ) : (
+                  draft.items.map((item) => {
+                    const assigned = itemAssignees[item.id] ?? selectedParticipantIds;
+                    return (
+                      <View key={item.id} style={styles.itemSplitCard}>
+                        <View style={styles.itemSplitHeader}>
+                          <Text style={styles.itemSplitName} numberOfLines={1}>
+                            {item.quantity}x {item.name}
+                          </Text>
+                          <Text style={styles.itemSplitPrice}>
+                            {formatMinorUnits(item.lineTotalMinor, draft.currencyCode)}
+                          </Text>
+                        </View>
+                        <View style={styles.itemAssigneeRow}>
+                          {members.map((member) => {
+                            const active = assigned.includes(member.userId);
+                            return (
+                              <TouchableOpacity
+                                key={member.userId}
+                                activeOpacity={0.8}
+                                onPress={() =>
+                                  handleToggleItemAssignee(item.id, member.userId)
+                                }
+                                style={[
+                                  styles.itemAssigneeChip,
+                                  active && styles.itemAssigneeChipActive,
+                                ]}
+                              >
+                                <Text
+                                  style={[
+                                    styles.itemAssigneeText,
+                                    active && styles.itemAssigneeTextActive,
+                                  ]}
+                                >
+                                  {member.profile.displayName}
+                                </Text>
+                              </TouchableOpacity>
+                            );
+                          })}
+                        </View>
+                      </View>
+                    );
+                  })
+                )}
+              </View>
+            ) : null}
 
             {splitMethod === 'custom' && selectedParticipantIds.length > 0 ? (
               <View style={styles.customInputsList}>
@@ -723,18 +973,80 @@ const styles = StyleSheet.create({
     color: '#64748B',
     marginTop: 1,
   },
-  methodRow: {
+  methodGrid: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: 10,
   },
   methodCard: {
-    flex: 1,
+    width: '48%',
+    flexGrow: 1,
     borderRadius: 14,
     borderWidth: 1.5,
     borderColor: '#E2E8F0',
     backgroundColor: '#F8FAFC',
     padding: 12,
     gap: 4,
+  },
+  percentTag: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#64748B',
+    marginLeft: 6,
+  },
+  itemSplitList: {
+    marginTop: 14,
+    gap: 10,
+  },
+  itemSplitCard: {
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: 12,
+    padding: 10,
+    backgroundColor: '#F8FAFC',
+    gap: 8,
+  },
+  itemSplitHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    gap: 8,
+  },
+  itemSplitName: {
+    flex: 1,
+    fontSize: 13.5,
+    fontWeight: '700',
+    color: '#172B4D',
+  },
+  itemSplitPrice: {
+    fontSize: 13.5,
+    fontWeight: '800',
+    color: '#0D9488',
+  },
+  itemAssigneeRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  itemAssigneeChip: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    backgroundColor: '#FFFFFF',
+  },
+  itemAssigneeChipActive: {
+    borderColor: '#0D9488',
+    backgroundColor: '#0D9488',
+  },
+  itemAssigneeText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#475569',
+  },
+  itemAssigneeTextActive: {
+    color: '#FFFFFF',
   },
   methodCardActive: {
     borderColor: '#0D9488',

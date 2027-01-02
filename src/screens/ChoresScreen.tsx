@@ -12,8 +12,8 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useApp } from '../context/AppContext';
+import { useI18n } from '../context/LanguageContext';
 import { pickNextRotationAssignee } from '../domain/choreRules';
-import { strings } from '../lib/i18n';
 import { CameraEvidenceContent } from '../components/chores/CameraEvidenceModal';
 import type {
   AssignmentMode,
@@ -47,11 +47,13 @@ const STATUS_BADGE_TONE: Record<ChoreAssignmentStatus, BadgeTone> = {
 
 export function ChoresScreen() {
   const { snapshot, currentUserId, repository, mode, refresh } = useApp();
+  const { t } = useI18n();
   const [filter, setFilter] = useState<FilterKey>('all');
   const [refreshing, setRefreshing] = useState(false);
 
-  // Create Chore Modal State
+  // Create / Edit Chore Modal State
   const [createOpen, setCreateOpen] = useState(false);
+  const [editing, setEditing] = useState<ChoreAssignment | null>(null);
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [assignmentMode, setAssignmentMode] = useState<AssignmentMode>('manual');
@@ -64,6 +66,7 @@ export function ChoresScreen() {
 
   // Chore Detail & Camera-Only Photo Completion State
   const [selected, setSelected] = useState<ChoreAssignment | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const [cameraModalOpen, setCameraModalOpen] = useState(false);
   const [simulateFailure, setSimulateFailure] = useState(false);
   const [completionError, setCompletionError] = useState<string | null>(null);
@@ -76,6 +79,11 @@ export function ChoresScreen() {
     () => new Map(members.map((m) => [m.userId, m])),
     [members],
   );
+  const currentMember = memberMap.get(currentUserId);
+  const isOwner = currentMember?.role === 'owner' || room.ownerId === currentUserId;
+
+  const canManageChore = (assignment: ChoreAssignment) =>
+    isOwner || assignment.chore?.createdBy === currentUserId;
 
   const filtered = assignments.filter((a) => {
     if (filter === 'mine') return a.assigneeId === currentUserId;
@@ -92,11 +100,38 @@ export function ChoresScreen() {
             assignments[assignments.length - 1]?.assigneeId ?? null,
           )
         : members[0]?.userId ?? currentUserId;
+    setEditing(null);
+    setTitle('');
+    setDescription('');
+    setAssignmentMode('manual');
+    setRecurrenceRule('Weekly');
+    setDueHours('24');
+    setChecklistText('');
+    setInstructions('');
     setAssigneeId(defaultAssignee);
     setCreateOpen(true);
   };
 
-  const handleCreateChore = async () => {
+  const openEditModal = (assignment: ChoreAssignment) => {
+    const hoursLeft = Math.max(
+      1,
+      Math.round((Date.parse(assignment.dueAt) - Date.now()) / (3600 * 1000)),
+    );
+    setEditing(assignment);
+    setTitle(assignment.chore?.title ?? '');
+    setDescription(assignment.chore?.description ?? '');
+    setAssignmentMode(assignment.chore?.assignmentMode ?? 'manual');
+    setRecurrenceRule(assignment.chore?.recurrenceRule ?? 'Weekly');
+    setAssigneeId(assignment.assigneeId);
+    setDueHours(String(hoursLeft));
+    setChecklistText((assignment.chore?.checklist ?? []).join('\n'));
+    setInstructions(assignment.chore?.completionInstructions ?? '');
+    setSelected(null);
+    setConfirmDelete(false);
+    setCreateOpen(true);
+  };
+
+  const handleSaveChore = async () => {
     if (title.trim().length < 2) {
       Alert.alert('Missing title', 'Enter a chore title.');
       return;
@@ -106,8 +141,9 @@ export function ChoresScreen() {
       Alert.alert('Invalid deadline', 'Enter due hours as a positive integer.');
       return;
     }
-    const finalAssignee =
-      assignmentMode === 'rotation'
+    const finalAssignee = editing
+      ? assigneeId || editing.assigneeId
+      : assignmentMode === 'rotation'
         ? pickNextRotationAssignee(
             members.map((m) => m.userId),
             assignments[0]?.assigneeId ?? null,
@@ -116,23 +152,35 @@ export function ChoresScreen() {
 
     setBusy(true);
     try {
-      await repository.createChore(
-        {
-          roomId: room.id,
-          title: title.trim(),
-          description: description.trim() || undefined,
-          assignmentMode,
-          recurrenceRule: assignmentMode === 'recurring' ? recurrenceRule.trim() : null,
-          checklist: checklistText
-            .split('\n')
-            .map((l) => l.trim())
-            .filter(Boolean),
-          completionInstructions: instructions.trim() || undefined,
-          assigneeId: finalAssignee,
-          dueAt: new Date(Date.now() + parsedHours * 3600 * 1000).toISOString(),
-        },
-        currentUserId,
-      );
+      const payload = {
+        roomId: room.id,
+        title: title.trim(),
+        description: description.trim() || undefined,
+        assignmentMode,
+        recurrenceRule: assignmentMode === 'recurring' ? recurrenceRule.trim() : null,
+        checklist: checklistText
+          .split('\n')
+          .map((l) => l.trim())
+          .filter(Boolean),
+        completionInstructions: instructions.trim() || undefined,
+        assigneeId: finalAssignee,
+        dueAt: new Date(Date.now() + parsedHours * 3600 * 1000).toISOString(),
+      };
+
+      if (editing && repository.updateChore) {
+        await repository.updateChore(
+          {
+            ...payload,
+            choreId: editing.choreId,
+            assignmentId: editing.id,
+          },
+          currentUserId,
+        );
+      } else {
+        await repository.createChore(payload, currentUserId);
+      }
+
+      setEditing(null);
       setTitle('');
       setDescription('');
       setChecklistText('');
@@ -140,7 +188,34 @@ export function ChoresScreen() {
       setCreateOpen(false);
       await refresh();
     } catch (err) {
-      Alert.alert('Error', err instanceof Error ? err.message : 'Failed to create chore');
+      Alert.alert(
+        'Error',
+        err instanceof Error
+          ? err.message
+          : editing
+            ? 'Failed to update chore'
+            : 'Failed to create chore',
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDeleteChore = async (assignment: ChoreAssignment) => {
+    if (!repository.deleteChore) return;
+    setBusy(true);
+    try {
+      await repository.deleteChore({
+        roomId: room.id,
+        choreId: assignment.choreId,
+        assignmentId: assignment.id,
+        actorId: currentUserId,
+      });
+      setConfirmDelete(false);
+      setSelected(null);
+      await refresh();
+    } catch (err) {
+      Alert.alert('Cannot delete', err instanceof Error ? err.message : 'Failed to delete chore');
     } finally {
       setBusy(false);
     }
@@ -219,11 +294,12 @@ export function ChoresScreen() {
         }
       >
         <SectionTitle
-          title="Smart Chores"
+          title={t.chores.title}
+          subtitle={t.chores.subtitle}
           action={
             <TouchableOpacity style={styles.addBtn} onPress={openCreateModal}>
               <Ionicons name="add" size={18} color={colors.white} />
-              <Text style={styles.addBtnText}>New</Text>
+              <Text style={styles.addBtnText}>{t.chores.newBtn}</Text>
             </TouchableOpacity>
           }
         />
@@ -238,11 +314,11 @@ export function ChoresScreen() {
               },
               {
                 value: 'overdue',
-                label: `Overdue (${assignments.filter((a) => a.status === 'overdue').length})`,
+                label: `${t.choreStatus.overdue} (${assignments.filter((a) => a.status === 'overdue').length})`,
               },
               {
                 value: 'completed',
-                label: `Completed (${assignments.filter((a) => a.status === 'completed').length})`,
+                label: `${t.choreStatus.completed} (${assignments.filter((a) => a.status === 'completed').length})`,
               },
             ]}
             selected={filter}
@@ -268,6 +344,7 @@ export function ChoresScreen() {
                 activeOpacity={0.85}
                 onPress={() => {
                   setSelected(assignment);
+                  setConfirmDelete(false);
                   setCameraModalOpen(false);
                   setCompletionError(null);
                   setSimulateFailure(false);
@@ -293,7 +370,7 @@ export function ChoresScreen() {
                       ) : null}
                     </View>
                     <StatusBadge
-                      label={strings.choreStatus[assignment.status]}
+                      label={t.choreStatus[assignment.status]}
                       tone={STATUS_BADGE_TONE[assignment.status]}
                     />
                   </View>
@@ -335,11 +412,14 @@ export function ChoresScreen() {
         )}
       </ScrollView>
 
-      {/* Create Chore Modal */}
+      {/* Create / Edit Chore Modal */}
       <ModalSheet
         visible={createOpen}
-        title="Create Smart Chore"
-        onClose={() => setCreateOpen(false)}
+        title={editing ? t.chores.editModalTitle : t.chores.createModalTitle}
+        onClose={() => {
+          setCreateOpen(false);
+          setEditing(null);
+        }}
       >
         <TextField
           label="Chore Title"
@@ -417,9 +497,9 @@ export function ChoresScreen() {
           onChangeText={setInstructions}
         />
         <PrimaryButton
-          label="Create & Assign Chore"
+          label={editing ? t.chores.saveChanges : 'Create & Assign Chore'}
           icon="checkmark-circle-outline"
-          onPress={handleCreateChore}
+          onPress={handleSaveChore}
           loading={busy}
         />
       </ModalSheet>
@@ -435,6 +515,7 @@ export function ChoresScreen() {
         onClose={() => {
           if (busy) return;
           setCameraModalOpen(false);
+          setConfirmDelete(false);
           setSelected(null);
         }}
       >
@@ -457,7 +538,7 @@ export function ChoresScreen() {
           <>
             <View style={styles.detailBadges}>
               <StatusBadge
-                label={strings.choreStatus[selected.status]}
+                label={t.choreStatus[selected.status]}
                 tone={STATUS_BADGE_TONE[selected.status]}
               />
               <StatusBadge
@@ -468,6 +549,62 @@ export function ChoresScreen() {
                 <StatusBadge label={selected.chore.recurrenceRule} tone="info" />
               ) : null}
             </View>
+
+            {canManageChore(selected) ? (
+              <View style={styles.manageSection}>
+                <View style={styles.manageBtnRow}>
+                  {selected.status !== 'completed' && repository.updateChore ? (
+                    <TouchableOpacity
+                      style={styles.editChoreBtn}
+                      onPress={() => openEditModal(selected)}
+                      disabled={busy}
+                    >
+                      <Ionicons name="create-outline" size={16} color={colors.primary} />
+                      <Text style={styles.editChoreText}>{t.chores.editBtn}</Text>
+                    </TouchableOpacity>
+                  ) : null}
+                  {repository.deleteChore ? (
+                    <TouchableOpacity
+                      style={styles.deleteChoreBtn}
+                      onPress={() => setConfirmDelete((prev) => !prev)}
+                      disabled={busy}
+                    >
+                      <Ionicons name="trash-outline" size={16} color={colors.danger} />
+                      <Text style={styles.deleteChoreText}>{t.chores.deleteBtn}</Text>
+                    </TouchableOpacity>
+                  ) : null}
+                </View>
+
+                {confirmDelete ? (
+                  <View style={styles.deleteConfirmBox}>
+                    <Text style={styles.deleteConfirmTitle}>
+                      {t.chores.deleteConfirmTitle}
+                    </Text>
+                    <Text style={styles.deleteConfirmBody}>
+                      {t.chores.deleteConfirmBody}
+                    </Text>
+                    <View style={styles.manageBtnRow}>
+                      <TouchableOpacity
+                        style={styles.cancelDeleteBtn}
+                        onPress={() => setConfirmDelete(false)}
+                        disabled={busy}
+                      >
+                        <Text style={styles.cancelDeleteText}>Cancel</Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity
+                        style={styles.confirmDeleteBtn}
+                        onPress={() => handleDeleteChore(selected)}
+                        disabled={busy}
+                      >
+                        <Text style={styles.confirmDeleteText}>
+                          {t.chores.deleteBtn}
+                        </Text>
+                      </TouchableOpacity>
+                    </View>
+                  </View>
+                ) : null}
+              </View>
+            ) : null}
 
             {selected.chore?.description ? (
               <Text style={styles.detailBody}>{selected.chore.description}</Text>
@@ -501,7 +638,7 @@ export function ChoresScreen() {
               <Card>
                 <Text style={styles.label}>Completion Evidence</Text>
                 <Text style={styles.evidenceDisclaimer}>
-                  {strings.choreEvidenceNote}
+                  {t.choreEvidenceNote}
                 </Text>
                 {selected.evidence?.map((ev) => (
                   <View key={ev.id} style={{ marginTop: spacing.sm }}>
@@ -680,4 +817,60 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '600',
   },
+  manageSection: { marginBottom: spacing.md, gap: spacing.sm },
+  manageBtnRow: { flexDirection: 'row', gap: spacing.sm },
+  editChoreBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 9,
+    borderRadius: radii.md,
+    borderWidth: 1,
+    borderColor: colors.primary,
+    backgroundColor: colors.primarySoft,
+  },
+  editChoreText: { fontSize: 13, fontWeight: '700', color: colors.primary },
+  deleteChoreBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 9,
+    borderRadius: radii.md,
+    borderWidth: 1,
+    borderColor: colors.danger,
+    backgroundColor: colors.dangerBg,
+  },
+  deleteChoreText: { fontSize: 13, fontWeight: '700', color: colors.danger },
+  deleteConfirmBox: {
+    backgroundColor: colors.dangerBg,
+    borderWidth: 1,
+    borderColor: colors.danger,
+    borderRadius: radii.md,
+    padding: spacing.md,
+    gap: 6,
+  },
+  deleteConfirmTitle: { fontSize: 13, fontWeight: '800', color: colors.danger },
+  deleteConfirmBody: { fontSize: 12, color: colors.textPrimary, lineHeight: 17, marginBottom: 4 },
+  cancelDeleteBtn: {
+    flex: 1,
+    alignItems: 'center',
+    paddingVertical: 8,
+    borderRadius: radii.sm,
+    backgroundColor: colors.white,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  cancelDeleteText: { fontSize: 12.5, fontWeight: '700', color: colors.textPrimary },
+  confirmDeleteBtn: {
+    flex: 1,
+    alignItems: 'center',
+    paddingVertical: 8,
+    borderRadius: radii.sm,
+    backgroundColor: colors.danger,
+  },
+  confirmDeleteText: { fontSize: 12.5, fontWeight: '700', color: colors.white },
 });
