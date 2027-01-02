@@ -11,6 +11,7 @@ import type {
   RoomSettings,
   RoomSnapshot,
   RoomStatusType,
+  SharedLocation,
   SplitMethod,
 } from '../types/domain';
 import type { OnboardingProfileData } from '../domain/onboarding';
@@ -127,6 +128,11 @@ export interface RoommateRepository {
     roomId: string,
     userId: string,
     status: RoomStatusType,
+  ): Promise<void>;
+  updateSharedLocation?(
+    roomId: string,
+    userId: string,
+    location: SharedLocation | null,
   ): Promise<void>;
   updateHouseRules(roomId: string, rules: string[], actorId: string): Promise<void>;
   updateRoomSettings(

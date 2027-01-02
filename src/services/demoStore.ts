@@ -30,6 +30,7 @@ import type {
   RoomSettings,
   RoomSnapshot,
   RoomStatusType,
+  SharedLocation,
 } from '../types/domain';
 import {
   DEFAULT_ROOM_MEMBERS,
@@ -150,6 +151,31 @@ export function createSeededDemoDatabase(): DemoDatabase {
     'user-an': 'away',
   };
 
+  const seededLocations: Record<string, SharedLocation | null> = {
+    'user-alex': null,
+    'user-mia': {
+      label: 'Main Campus Library',
+      preset: 'on_campus',
+      privacyMode: 'approximate',
+      latitude: null,
+      longitude: null,
+      note: 'Studying until 9 PM',
+      sharedAt: isoOffsetHours(-0.2),
+      expiresAt: isoOffsetHours(2),
+    },
+    'user-kenji': null,
+    'user-an': {
+      label: 'Trader Joe’s Market',
+      preset: 'grocery',
+      privacyMode: 'exact',
+      latitude: 41.8902,
+      longitude: -87.6244,
+      note: 'Grabbing milk & eggs, need anything?',
+      sharedAt: isoOffsetHours(-0.1),
+      expiresAt: isoOffsetHours(0.75),
+    },
+  };
+
   const members: RoomMember[] = profiles.map((profile, idx) => ({
     id: `mem-${profile.id}`,
     roomId,
@@ -158,6 +184,7 @@ export function createSeededDemoDatabase(): DemoDatabase {
     joinedAt: profile.createdAt,
     membershipStatus: 'active',
     personalStatus: statuses[profile.id] ?? 'available',
+    sharedLocation: seededLocations[profile.id] ?? null,
     profile,
   }));
 
@@ -843,6 +870,30 @@ export const demoRepository: RoommateRepository = {
     const member = db.members.find((m) => m.roomId === roomId && m.userId === userId);
     if (!member) throw new Error('Member not found');
     member.personalStatus = status;
+    await persistDb(db);
+  },
+
+  async updateSharedLocation(
+    roomId: string,
+    userId: string,
+    location: SharedLocation | null,
+  ): Promise<void> {
+    const db = await loadDb();
+    const member = db.members.find((m) => m.roomId === roomId && m.userId === userId);
+    if (!member) throw new Error('Member not found');
+    member.sharedLocation = location;
+    db.activityLogs.push({
+      id: makeId('act'),
+      roomId,
+      actorId: userId,
+      eventType: location ? 'location_shared' : 'location_stopped',
+      entityType: 'member',
+      entityId: userId,
+      summary: location
+        ? `${member.profile.displayName} checked in at ${location.label}`
+        : `${member.profile.displayName} stopped sharing location`,
+      createdAt: new Date().toISOString(),
+    });
     await persistDb(db);
   },
 

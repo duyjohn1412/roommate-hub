@@ -62,6 +62,20 @@ export interface Room {
   createdAt: string;
 }
 
+export type LocationPrivacyMode = 'approximate' | 'exact';
+export type LocationPreset = 'at_dorm' | 'on_campus' | 'grocery' | 'commuting' | 'custom';
+
+export interface SharedLocation {
+  label: string;
+  preset: LocationPreset;
+  privacyMode: LocationPrivacyMode;
+  latitude: number | null;
+  longitude: number | null;
+  note: string | null;
+  sharedAt: string;
+  expiresAt: string;
+}
+
 export interface RoomMember {
   id: string;
   roomId: string;
@@ -70,6 +84,7 @@ export interface RoomMember {
   joinedAt: string;
   membershipStatus: MembershipStatus;
   personalStatus: RoomStatusType;
+  sharedLocation?: SharedLocation | null;
   profile: Profile;
 }
 

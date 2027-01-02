@@ -63,6 +63,15 @@ service cloud.firestore {
     //   - avatarUrl: string | null (optional, <= 2048 chars, http/https URL)
     //   - locale: string (required, 2..20 chars)
     //   - originLabel: string | null (optional, <= 80 chars)
+    //   - sharedLocation: map | null (optional, opt-in, self-editable only, exact keys):
+    //       - label: string (required, 1..120 chars)
+    //       - preset: 'at_dorm' | 'on_campus' | 'grocery' | 'commuting' | 'custom' (required)
+    //       - privacyMode: 'approximate' | 'exact' (required)
+    //       - latitude: number (-90..90) when exact | null when approximate (required)
+    //       - longitude: number (-180..180) when exact | null when approximate (required)
+    //       - note: string | null (required key, 0..160 chars)
+    //       - sharedAt: timestamp | ISO 8601 string (required)
+    //       - expiresAt: timestamp | ISO 8601 string (required)
     //
     // Subcollection: rooms/{roomId}/chores/{choreId}
     //   - id: string (required, immutable, must equal choreId, 1..128 chars)
@@ -350,6 +359,38 @@ service cloud.firestore {
         isValidDateOrTimestamp(data.createdAt);
     }
 
+    function isValidSharedLocation(loc) {
+      return loc == null || (
+        loc is map &&
+        loc.keys().hasAll([
+          'label', 'preset', 'privacyMode', 'latitude', 'longitude',
+          'note', 'sharedAt', 'expiresAt'
+        ]) &&
+        loc.keys().hasOnly([
+          'label', 'preset', 'privacyMode', 'latitude', 'longitude',
+          'note', 'sharedAt', 'expiresAt'
+        ]) &&
+        isValidString(loc.label, 1, 120) &&
+        loc.preset in ['at_dorm', 'on_campus', 'grocery', 'commuting', 'custom'] &&
+        loc.privacyMode in ['approximate', 'exact'] &&
+        isValidOptionalNullableString(loc, 'note', 0, 160) &&
+        isValidDateOrTimestamp(loc.sharedAt) &&
+        isValidDateOrTimestamp(loc.expiresAt) &&
+        (
+          (loc.privacyMode == 'approximate' &&
+            loc.latitude == null &&
+            loc.longitude == null) ||
+          (loc.privacyMode == 'exact' &&
+            loc.latitude is number &&
+            loc.latitude >= -90 &&
+            loc.latitude <= 90 &&
+            loc.longitude is number &&
+            loc.longitude >= -180 &&
+            loc.longitude <= 180)
+        )
+      );
+    }
+
     function isValidRoomMember(data, roomId, userId) {
       return data.keys().hasAll([
           'id', 'roomId', 'userId', 'role', 'joinedAt',
@@ -357,7 +398,8 @@ service cloud.firestore {
         ]) &&
         data.keys().hasOnly([
           'id', 'roomId', 'userId', 'role', 'joinedAt', 'membershipStatus',
-          'personalStatus', 'displayName', 'avatarUrl', 'locale', 'originLabel'
+          'personalStatus', 'displayName', 'avatarUrl', 'locale', 'originLabel',
+          'sharedLocation'
         ]) &&
         isValidString(data.id, 1, 128) &&
         data.roomId == roomId &&
@@ -369,7 +411,8 @@ service cloud.firestore {
         isValidString(data.displayName, 1, 80) &&
         isValidOptionalNullableUrl(data, 'avatarUrl') &&
         isValidString(data.locale, 2, 20) &&
-        isValidOptionalNullableString(data, 'originLabel', 1, 80);
+        isValidOptionalNullableString(data, 'originLabel', 1, 80) &&
+        (!('sharedLocation' in data) || isValidSharedLocation(data.sharedLocation));
     }
 
     function isValidChore(data, roomId, choreId) {
@@ -641,7 +684,7 @@ service cloud.firestore {
               isOwner(userId) &&
               request.resource.data.diff(resource.data).affectedKeys().hasOnly([
                 'personalStatus', 'membershipStatus', 'displayName',
-                'avatarUrl', 'locale', 'originLabel'
+                'avatarUrl', 'locale', 'originLabel', 'sharedLocation'
               ]) &&
               // Rejoining ('left' -> 'active') requires active membership in rooms/{roomId}
               (

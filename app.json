@@ -11,7 +11,8 @@
       "supportsTablet": true,
       "infoPlist": {
         "NSCameraUsageDescription": "Roommate Hub uses the camera to capture chore completion evidence photos and receipts for AI expense extraction.",
-        "NSPhotoLibraryUsageDescription": "Roommate Hub accesses your photo library so you can upload chore completion photos and shared expense receipts."
+        "NSPhotoLibraryUsageDescription": "Roommate Hub accesses your photo library so you can upload chore completion photos and shared expense receipts.",
+        "NSLocationWhenInUseUsageDescription": "Roommate Hub uses your foreground location only when you choose to share a check-in or map pin with your roommates."
       }
     },
     "android": {
@@ -23,7 +24,9 @@
       },
       "predictiveBackGestureEnabled": false,
       "permissions": [
-        "android.permission.CAMERA"
+        "android.permission.CAMERA",
+        "android.permission.ACCESS_COARSE_LOCATION",
+        "android.permission.ACCESS_FINE_LOCATION"
       ]
     },
     "plugins": [
@@ -38,6 +41,12 @@
         {
           "photosPermission": "Roommate Hub accesses your photos to upload chore completion evidence and expense receipts.",
           "cameraPermission": "Roommate Hub uses the camera to take chore completion photos and scan receipts."
+        }
+      ],
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Roommate Hub uses your location only when you opt in to share a check-in with your roommates."
         }
       ]
     ],

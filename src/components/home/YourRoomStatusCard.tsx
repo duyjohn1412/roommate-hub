@@ -2,6 +2,7 @@ import React from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import type { RoomMember, RoomStatusType } from '../../types/domain';
+import { isSharedLocationActive } from '../../domain/locationRules';
 import { AvatarCircle } from '../ui';
 import { welcomeColors } from '../welcome/welcomeTokens';
 
@@ -104,22 +105,35 @@ export function RoommateStatusList({
         const meta = STATUS_META[simple];
         const firstName =
           member.profile.displayName.trim().split(/\s+/)[0] || 'Roommate';
+        const activeLoc = isSharedLocationActive(member.sharedLocation)
+          ? member.sharedLocation
+          : null;
 
         return (
           <View key={member.id} style={styles.memberChip}>
-            <AvatarCircle
-              name={member.profile.displayName}
-              index={index}
-              size={22}
-            />
-            <Text style={styles.memberChipName}>
-              {firstName}
-              {member.userId === currentUserId ? ' (You)' : ''}
-            </Text>
-            <View style={[styles.dot, { backgroundColor: meta.dotColor }]} />
-            <Text style={[styles.memberChipStatus, { color: meta.textColor }]}>
-              {meta.label}
-            </Text>
+            <View style={styles.memberChipMain}>
+              <AvatarCircle
+                name={member.profile.displayName}
+                index={index}
+                size={22}
+              />
+              <Text style={styles.memberChipName}>
+                {firstName}
+                {member.userId === currentUserId ? ' (You)' : ''}
+              </Text>
+              <View style={[styles.dot, { backgroundColor: meta.dotColor }]} />
+              <Text style={[styles.memberChipStatus, { color: meta.textColor }]}>
+                {meta.label}
+              </Text>
+            </View>
+            {activeLoc ? (
+              <View style={styles.locPill}>
+                <Ionicons name="location-outline" size={11} color={welcomeColors.teal} />
+                <Text style={styles.locPillText} numberOfLines={1}>
+                  {activeLoc.label}
+                </Text>
+              </View>
+            ) : null}
           </View>
         );
       })}
@@ -350,14 +364,32 @@ const styles = StyleSheet.create({
     marginTop: 10,
   },
   memberChip: {
+    flexDirection: 'column',
+    alignItems: 'flex-start',
+    gap: 3,
+    backgroundColor: welcomeColors.background,
+    borderRadius: 14,
+    paddingVertical: 5,
+    paddingLeft: 5,
+    paddingRight: 10,
+    maxWidth: '100%',
+  },
+  memberChipMain: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    backgroundColor: welcomeColors.background,
-    borderRadius: 999,
-    paddingVertical: 4,
-    paddingLeft: 4,
-    paddingRight: 9,
+  },
+  locPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    paddingLeft: 26,
+    maxWidth: 210,
+  },
+  locPillText: {
+    fontSize: 10.5,
+    fontWeight: '600',
+    color: welcomeColors.teal,
   },
   memberChipName: {
     fontSize: 12,

@@ -50,6 +50,7 @@ import type {
   RoomSettings,
   RoomSnapshot,
   RoomStatusType,
+  SharedLocation,
 } from '../types/domain';
 import {
   DEFAULT_ROOM_MEMBERS,
@@ -324,6 +325,7 @@ export const firebaseRepository: RoommateRepository = {
           joinedAt: String(d.joinedAt ?? new Date().toISOString()),
           membershipStatus: d.membershipStatus === 'left' ? 'left' : 'active',
           personalStatus: (d.personalStatus ?? 'available') as RoomMember['personalStatus'],
+          sharedLocation: (d.sharedLocation as SharedLocation | null) ?? null,
           profile: {
             id: String(d.userId),
             displayName: String(d.displayName ?? 'Student'),
@@ -686,6 +688,31 @@ export const firebaseRepository: RoommateRepository = {
     const db = getFirestoreDb();
     await updateDoc(doc(db, 'rooms', roomId, 'members', userId), {
       personalStatus: status,
+    });
+  },
+
+  async updateSharedLocation(
+    roomId: string,
+    userId: string,
+    location: SharedLocation | null,
+  ): Promise<void> {
+    const db = getFirestoreDb();
+    await updateDoc(doc(db, 'rooms', roomId, 'members', userId), {
+      sharedLocation: location,
+    });
+    const profile = await getCurrentProfileSummary(userId);
+    const locLogId = makeId('act');
+    await setDoc(doc(db, 'rooms', roomId, 'activityLogs', locLogId), {
+      id: locLogId,
+      roomId,
+      actorId: userId,
+      eventType: location ? 'location_shared' : 'location_stopped',
+      entityType: 'member',
+      entityId: userId,
+      summary: location
+        ? `${profile.displayName} checked in at ${location.label}`
+        : `${profile.displayName} stopped sharing location`,
+      createdAt: new Date().toISOString(),
     });
   },
 

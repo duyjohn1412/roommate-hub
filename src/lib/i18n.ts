@@ -102,6 +102,33 @@ export interface AppStrings {
     resetDemo: string;
     notificationsTitle: string;
   };
+  location: {
+    sectionTitle: string;
+    sectionSubtitle: string;
+    offNotice: string;
+    shareBtn: string;
+    updateBtn: string;
+    stopBtn: string;
+    modalTitle: string;
+    detectGps: string;
+    detectingGps: string;
+    placeLabel: string;
+    noteLabel: string;
+    privacyTitle: string;
+    approxMode: string;
+    exactMode: string;
+    approxHint: string;
+    exactHint: string;
+    durationTitle: string;
+    openMaps: string;
+    presets: {
+      at_dorm: string;
+      on_campus: string;
+      grocery: string;
+      commuting: string;
+      custom: string;
+    };
+  };
 }
 
 export const TRANSLATIONS: Record<SupportedLanguage, AppStrings> = {
@@ -205,6 +232,34 @@ export const TRANSLATIONS: Record<SupportedLanguage, AppStrings> = {
       resetDemo: 'Reset Demo Data',
       notificationsTitle: 'Notifications & Activity',
     },
+    location: {
+      sectionTitle: 'Location Check-In (Opt-In)',
+      sectionSubtitle: 'Off by default · auto-hides when timer expires',
+      offNotice:
+        'You are not sharing your location. Check in anytime to let roommates know where you are — no background tracking.',
+      shareBtn: 'Share Location',
+      updateBtn: 'Update Check-In',
+      stopBtn: 'Stop Sharing',
+      modalTitle: 'Share Location Check-In',
+      detectGps: 'Use Current GPS',
+      detectingGps: 'Getting GPS...',
+      placeLabel: 'Place / Area Label',
+      noteLabel: 'Short Note (optional)',
+      privacyTitle: 'Privacy Mode',
+      approxMode: 'Area label only',
+      exactMode: 'Exact Map Pin',
+      approxHint: 'Hides your GPS coordinates — roommates only see the place label.',
+      exactHint: 'Shares coordinates so roommates can view distance and open in Maps.',
+      durationTitle: 'Auto-hide after',
+      openMaps: 'Open in Maps',
+      presets: {
+        at_dorm: 'At dorm',
+        on_campus: 'On campus',
+        grocery: 'Grocery',
+        commuting: 'On the way',
+        custom: 'Custom',
+      },
+    },
   },
   vi: {
     appName: 'Roommate Hub',
@@ -305,6 +360,34 @@ export const TRANSLATIONS: Record<SupportedLanguage, AppStrings> = {
       signOut: 'Đăng xuất',
       resetDemo: 'Đặt lại dữ liệu Demo',
       notificationsTitle: 'Thông báo & Hoạt động',
+    },
+    location: {
+      sectionTitle: 'Chia sẻ vị trí (Tùy chọn)',
+      sectionSubtitle: 'Mặc định tắt · tự động ẩn khi hết thời hạn',
+      offNotice:
+        'Bạn chưa chia sẻ vị trí. Có thể check-in nhanh khi đi mua đồ hoặc đang về phòng — không theo dõi ngầm.',
+      shareBtn: 'Chia sẻ vị trí',
+      updateBtn: 'Cập nhật',
+      stopBtn: 'Tắt chia sẻ',
+      modalTitle: 'Check-in vị trí',
+      detectGps: 'Lấy GPS hiện tại',
+      detectingGps: 'Đang lấy GPS...',
+      placeLabel: 'Tên khu vực / địa điểm',
+      noteLabel: 'Ghi chú ngắn (tùy chọn)',
+      privacyTitle: 'Chế độ riêng tư',
+      approxMode: 'Chỉ tên khu vực',
+      exactMode: 'Ghim vị trí Maps',
+      approxHint: 'Ẩn tọa độ GPS — bạn cùng phòng chỉ thấy tên khu vực.',
+      exactHint: 'Gửi tọa độ để xem khoảng cách và mở trực tiếp trên Maps.',
+      durationTitle: 'Tự động ẩn sau',
+      openMaps: 'Mở Maps',
+      presets: {
+        at_dorm: 'Ở KTX/Phòng',
+        on_campus: 'Ở trường',
+        grocery: 'Đi siêu thị',
+        commuting: 'Đang về',
+        custom: 'Tự nhập',
+      },
     },
   },
   de: {
@@ -407,6 +490,34 @@ export const TRANSLATIONS: Record<SupportedLanguage, AppStrings> = {
       resetDemo: 'Demo zurücksetzen',
       notificationsTitle: 'Benachrichtigungen',
     },
+    location: {
+      sectionTitle: 'Standort-Check-in (Opt-in)',
+      sectionSubtitle: 'Standardmäßig aus · läuft automatisch ab',
+      offNotice:
+        'Du teilst deinen Standort nicht. Teile optional einen Check-in — kein Hintergrund-Tracking.',
+      shareBtn: 'Standort teilen',
+      updateBtn: 'Aktualisieren',
+      stopBtn: 'Beenden',
+      modalTitle: 'Standort teilen',
+      detectGps: 'Aktuelles GPS nutzen',
+      detectingGps: 'GPS wird gesucht...',
+      placeLabel: 'Ort / Bereich',
+      noteLabel: 'Kurze Notiz (optional)',
+      privacyTitle: 'Datenschutzmodus',
+      approxMode: 'Nur Bereich',
+      exactMode: 'Genauer Pin',
+      approxHint: 'Verbirgt GPS-Koordinaten — nur der Bereichsname ist sichtbar.',
+      exactHint: 'Teilt Koordinaten für Distanz und Karten-Link.',
+      durationTitle: 'Automatisch ausblenden nach',
+      openMaps: 'In Maps öffnen',
+      presets: {
+        at_dorm: 'Im Wohnheim',
+        on_campus: 'Am Campus',
+        grocery: 'Einkaufen',
+        commuting: 'Unterwegs',
+        custom: 'Eigenes',
+      },
+    },
   },
   ja: {
     appName: 'Roommate Hub',
@@ -502,6 +613,34 @@ export const TRANSLATIONS: Record<SupportedLanguage, AppStrings> = {
       signOut: 'ログアウト',
       resetDemo: 'デモ初期化',
       notificationsTitle: '通知と履歴',
+    },
+    location: {
+      sectionTitle: '位置チェックイン（任意）',
+      sectionSubtitle: '初期設定はオフ · 期限後に自動非表示',
+      offNotice:
+        '現在位置は共有されていません。必要なときだけチェックインできます（バックグラウンド追跡なし）。',
+      shareBtn: '位置を共有',
+      updateBtn: '更新',
+      stopBtn: '共有を停止',
+      modalTitle: '位置チェックインを共有',
+      detectGps: '現在地のGPSを取得',
+      detectingGps: 'GPS取得中...',
+      placeLabel: '場所・エリア名',
+      noteLabel: 'メモ（任意）',
+      privacyTitle: 'プライバシー設定',
+      approxMode: 'エリア名のみ',
+      exactMode: '正確なピン',
+      approxHint: 'GPS座標は隠され、エリア名のみ共有されます。',
+      exactHint: '距離表示とマップ表示のため座標を共有します。',
+      durationTitle: '自動非表示まで',
+      openMaps: 'マップで開く',
+      presets: {
+        at_dorm: '寮・部屋',
+        on_campus: '大学',
+        grocery: '買い物',
+        commuting: '帰宅中',
+        custom: 'カスタム',
+      },
     },
   },
 };

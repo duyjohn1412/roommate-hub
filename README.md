@@ -17,6 +17,7 @@ A global-first mobile shared-living platform for university and college students
 - Create or join a room via invite code or QR code, configured with a default **ISO 4217 currency** and **timezone**.
 - Edit room details (`name`, `description`, `defaultCurrency`, `timezone`), shared house rules, reminder policies, and **Leave Room** support.
 - View live room members, roles (`owner` / `member`), personal room status indicators (`Available`, `Studying`, `Sleeping`, `Away`, `Do Not Disturb`), home KPI summary, and recent activity.
+- **Opt-In Location Check-In & Map Pin Sharing:** Privacy-first foreground location sharing (`expo-location`, off by default, zero background tracking) with auto-expiring timers (`30m / 2h / 8h / 24h`), area-only vs. exact map pin modes, distance calculation, and one-tap **Open in Maps** links.
 - **Multi-Language UI (`EN / VI / DE / JA`):** Switch between English, Vietnamese, German, and Japanese instantly with persistence in `AsyncStorage`.
 
 ### 2. Smart Chores
