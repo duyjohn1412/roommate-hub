@@ -19,8 +19,11 @@
   - `notifications/{notificationId}` — recipient-scoped alerts (`chore_assigned`, `chore_due_soon`, `chore_completed`, `expense_created`, `payment_overdue`, `member_joined`)
   - `activityLogs/{logId}` — append-only room event timeline
 
-## Local Setup (`.env`)
-Copy `.env.example` to `.env` and fill in your Firebase Web App SDK config:
+## Zero-Setup Default (Teammates & Judges)
+The 6 public Firebase Web App identifiers for `roommate-hub-cosmo-2027` are bundled as defaults in `src/lib/config.ts`. Anyone who clones the repo and runs `npm install && npx expo start` can immediately sign up, sign in, and sync rooms live with Cloud Firestore without creating a `.env` file. Security is enforced by Firebase Authentication and `firestore.rules`.
+
+## Local Override (Optional `.env`)
+To point the app at a different Firebase project, copy `.env.example` to `.env` and fill in your Firebase Web App SDK config:
 
 ```bash
 npx -y firebase-tools@latest apps:sdkconfig WEB <APP_ID> --project roommate-hub-cosmo-2027
