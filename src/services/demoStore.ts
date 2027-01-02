@@ -48,6 +48,7 @@ import type {
   ReminderCheckResult,
   RoommateRepository,
   ScanReceiptInput,
+  UpdateChoreInput,
   UpdateRoomInfoInput,
 } from './repository';
 
@@ -943,6 +944,66 @@ export const demoRepository: RoommateRepository = {
     });
     await persistDb(db);
     return { ...assignment, chore };
+  },
+
+  async updateChore(input: UpdateChoreInput, actorId: string): Promise<ChoreAssignment> {
+    const db = await loadDb();
+    const chore = db.chores.find((c) => c.id === input.choreId);
+    const assignment = db.assignments.find((a) => a.id === input.assignmentId);
+    if (!chore || !assignment) {
+      throw new Error('Chore or assignment not found.');
+    }
+    const now = new Date().toISOString();
+    chore.title = input.title.trim();
+    chore.description = input.description?.trim() || null;
+    chore.assignmentMode = input.assignmentMode;
+    chore.recurrenceRule = input.recurrenceRule ?? null;
+    chore.checklist = (input.checklist ?? []).map((i) => i.trim()).filter(Boolean);
+    chore.completionInstructions = input.completionInstructions?.trim() || null;
+
+    assignment.assigneeId = input.assigneeId;
+    assignment.dueAt = input.dueAt;
+    assignment.updatedAt = now;
+
+    db.activityLogs.unshift({
+      id: makeId('act'),
+      roomId: input.roomId,
+      actorId,
+      eventType: 'chore_updated',
+      entityType: 'chore',
+      entityId: chore.id,
+      summary: `${findProfileName(db, actorId)} updated chore "${chore.title}"`,
+      createdAt: now,
+    });
+    await persistDb(db);
+    return { ...assignment, chore };
+  },
+
+  async deleteChore(input: {
+    roomId: string;
+    choreId: string;
+    assignmentId: string;
+    actorId: string;
+  }): Promise<void> {
+    const db = await loadDb();
+    const chore = db.chores.find((c) => c.id === input.choreId);
+    const title = chore?.title ?? 'chore';
+    db.assignments = db.assignments.filter((a) => a.id !== input.assignmentId);
+    const remainingForChore = db.assignments.some((a) => a.choreId === input.choreId);
+    if (!remainingForChore) {
+      db.chores = db.chores.filter((c) => c.id !== input.choreId);
+    }
+    db.activityLogs.unshift({
+      id: makeId('act'),
+      roomId: input.roomId,
+      actorId: input.actorId,
+      eventType: 'chore_deleted',
+      entityType: 'chore',
+      entityId: input.choreId,
+      summary: `${findProfileName(db, input.actorId)} deleted chore "${title}"`,
+      createdAt: new Date().toISOString(),
+    });
+    await persistDb(db);
   },
 
   async startChore(assignmentId: string, actorId: string): Promise<void> {

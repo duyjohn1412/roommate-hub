@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   KeyboardAvoidingView,
   Platform,
@@ -9,14 +9,14 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import * as WebBrowser from 'expo-web-browser';
+import * as Google from 'expo-auth-session/providers/google';
 import { Ionicons } from '@expo/vector-icons';
 import { useApp } from '../context/AppContext';
-import { ModalSheet } from '../components/ui';
-import {
-  FormField,
-  OnboardingPrimaryButton,
-} from '../components/onboarding/OnboardingFormControls';
-import { OnboardingTitle } from '../components/onboarding/OnboardingTitle';
+import { useI18n } from '../context/LanguageContext';
+import { appConfig } from '../lib/config';
+import { ModalSheet, PrimaryButton } from '../components/ui';
+import { FormField, OnboardingPrimaryButton } from '../components/onboarding/OnboardingFormControls';
 import { BrandHeader } from '../components/welcome/BrandHeader';
 import { WelcomeHeadline } from '../components/welcome/WelcomeHeadline';
 import { FeatureList } from '../components/welcome/FeatureList';
@@ -25,34 +25,77 @@ import { AuthenticationPanel } from '../components/welcome/AuthenticationPanel';
 import { welcomeColors } from '../components/welcome/welcomeTokens';
 import { spacing } from '../theme/tokens';
 
+WebBrowser.maybeCompleteAuthSession();
+
+type ScreenView = 'landing' | 'signin' | 'signup';
+
 export function AuthScreen() {
   const {
     isLiveConfigured,
     enterDemoMode,
     startDemoOnboarding,
     signInLive,
+    signUpLive,
+    signInWithGoogle,
+    sendPasswordReset,
     loading,
     error,
   } = useApp();
+  const { language, setLanguage, languages, t } = useI18n();
 
-  const [screenView, setScreenView] = useState<'landing' | 'signin'>('landing');
+  const [screenView, setScreenView] = useState<ScreenView>('landing');
   const [legalDoc, setLegalDoc] = useState<'terms' | 'privacy' | null>(null);
   const [googleNoticeOpen, setGoogleNoticeOpen] = useState(false);
+  const [resetOpen, setResetOpen] = useState(false);
+
+  const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
   const [localError, setLocalError] = useState<string | null>(null);
+
+  const [resetEmail, setResetEmail] = useState('');
+  const [resetBusy, setResetBusy] = useState(false);
+  const [resetStatus, setResetStatus] = useState<{ type: 'ok' | 'err'; text: string } | null>(
+    null,
+  );
+
+  // Native mobile Google Sign-In via expo-auth-session (used when OAuth client IDs are configured)
+  const [googleRequest, googleResponse, promptGoogleAsync] = Google.useIdTokenAuthRequest({
+    webClientId: appConfig.googleAuth.webClientId || undefined,
+    iosClientId: appConfig.googleAuth.iosClientId || undefined,
+    androidClientId: appConfig.googleAuth.androidClientId || undefined,
+  });
+
+  useEffect(() => {
+    if (googleResponse?.type === 'success') {
+      const idToken = googleResponse.params?.id_token;
+      if (idToken) {
+        signInWithGoogle(idToken).catch((err) => {
+          setLocalError(err instanceof Error ? err.message : 'Google Sign-In failed');
+        });
+      }
+    }
+  }, [googleResponse, signInWithGoogle]);
 
   const openSignInPage = () => {
     setLocalError(null);
     setScreenView('signin');
   };
 
-  const handleLiveSubmit = async () => {
+  const openSignUpPage = () => {
     setLocalError(null);
     if (!isLiveConfigured) {
-      setLocalError(
-        'Firebase is not configured in .env yet. Add EXPO_PUBLIC_FIREBASE_* keys, or tap "Explore Interactive Demo" below.',
-      );
+      startDemoOnboarding();
+    } else {
+      setScreenView('signup');
+    }
+  };
+
+  const handleSignInSubmit = async () => {
+    setLocalError(null);
+    if (!isLiveConfigured) {
+      setLocalError('Firebase is not configured. Use Interactive Demo Mode below.');
       return;
     }
     if (!email.trim() || !password) {
@@ -62,15 +105,99 @@ export function AuthScreen() {
     try {
       await signInLive(email, password);
     } catch (err) {
-      setLocalError(err instanceof Error ? err.message : 'Authentication failed');
+      setLocalError(err instanceof Error ? err.message : 'Sign in failed');
+    }
+  };
+
+  const handleSignUpSubmit = async () => {
+    setLocalError(null);
+    if (!fullName.trim()) {
+      setLocalError('Enter your full name.');
+      return;
+    }
+    if (!email.trim()) {
+      setLocalError('Enter your email address.');
+      return;
+    }
+    if (password.length < 6) {
+      setLocalError('Password must be at least 6 characters.');
+      return;
+    }
+    if (password !== confirmPassword) {
+      setLocalError('Passwords do not match.');
+      return;
+    }
+    try {
+      await signUpLive(email, password, fullName);
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : 'Sign up failed');
     }
   };
 
   const handleGoogleAuth = async () => {
+    setLocalError(null);
+    if (!isLiveConfigured) {
+      setGoogleNoticeOpen(true);
+      return;
+    }
+    if (Platform.OS === 'web') {
+      try {
+        await signInWithGoogle();
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Google Sign-In failed';
+        setLocalError(msg);
+        setGoogleNoticeOpen(true);
+      }
+      return;
+    }
+    if (appConfig.googleAuth.isMobileConfigured && googleRequest) {
+      await promptGoogleAsync();
+      return;
+    }
     setGoogleNoticeOpen(true);
   };
 
-  if (screenView === 'signin') {
+  const handleSendPasswordReset = async () => {
+    setResetStatus(null);
+    if (!resetEmail.trim()) {
+      setResetStatus({ type: 'err', text: 'Please enter your email address.' });
+      return;
+    }
+    setResetBusy(true);
+    try {
+      await sendPasswordReset(resetEmail);
+      setResetStatus({ type: 'ok', text: t.auth.resetSentMessage });
+    } catch (err) {
+      setResetStatus({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Could not send reset email.',
+      });
+    } finally {
+      setResetBusy(false);
+    }
+  };
+
+  const renderLanguageBar = () => (
+    <View style={styles.langRow}>
+      {languages.map((opt) => {
+        const active = opt.code === language;
+        return (
+          <TouchableOpacity
+            key={opt.code}
+            onPress={() => setLanguage(opt.code).catch(() => {})}
+            style={[styles.langPill, active && styles.langPillActive]}
+          >
+            <Text style={[styles.langPillText, active && styles.langPillTextActive]}>
+              {opt.short}
+            </Text>
+          </TouchableOpacity>
+        );
+      })}
+    </View>
+  );
+
+  if (screenView === 'signin' || screenView === 'signup') {
+    const isSignUp = screenView === 'signup';
     return (
       <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
         <KeyboardAvoidingView
@@ -83,50 +210,50 @@ export function AuthScreen() {
             showsVerticalScrollIndicator={false}
           >
             <View style={styles.signInFrame}>
-              <View style={styles.signInTopBar}>
+              <View style={styles.topActionRow}>
                 <TouchableOpacity
-                  onPress={() => setScreenView('landing')}
+                  onPress={() => {
+                    setLocalError(null);
+                    setScreenView('landing');
+                  }}
+                  style={styles.backBtn}
                   activeOpacity={0.75}
-                  style={styles.signInBackBtn}
                   accessibilityRole="button"
-                  accessibilityLabel="Back to welcome"
+                  accessibilityLabel="Back to Welcome"
                 >
-                  <Ionicons
-                    name="chevron-back"
-                    size={24}
-                    color={welcomeColors.navy}
-                  />
+                  <Ionicons name="chevron-back" size={22} color={welcomeColors.navy} />
                 </TouchableOpacity>
-                <Text style={styles.signInTopTitle}>SIGN IN</Text>
-                <View style={{ width: 36 }} />
+                {renderLanguageBar()}
               </View>
 
-              <OnboardingTitle
-                centered
-                icon="log-in-outline"
-                iconBg={welcomeColors.lightTeal}
-                iconColor="#128A78"
-                title="Welcome back!"
-                subtitle="Sign in to check your room status, chores, and shared expenses."
-              />
+              <View style={styles.signInBrandWrap}>
+                <BrandHeader />
+              </View>
+
+              <Text style={styles.signInHeading}>
+                {isSignUp ? t.auth.createAccount : 'Welcome back'}
+              </Text>
+              <Text style={styles.signInSubtitle}>
+                {isSignUp
+                  ? 'Set up your Firebase account to create or join a shared room.'
+                  : 'Sign in to access your room, chores, chat, and shared expenses.'}
+              </Text>
 
               <View style={styles.signInCard}>
-                {!isLiveConfigured ? (
-                  <View style={styles.infoBanner}>
-                    <Ionicons
-                      name="information-circle-outline"
-                      size={18}
-                      color={welcomeColors.navy}
-                    />
-                    <Text style={styles.infoBannerText}>
-                      Firebase `.env` is not connected yet. You can still explore
-                      the full 4-roommate experience in Demo Mode below.
-                    </Text>
-                  </View>
+                {isSignUp ? (
+                  <FormField
+                    label={t.auth.fullName}
+                    required
+                    leftIcon="person-outline"
+                    placeholder="e.g., Alex Nguyen"
+                    value={fullName}
+                    onChangeText={setFullName}
+                    autoCapitalize="words"
+                  />
                 ) : null}
 
                 <FormField
-                  label="Email"
+                  label={t.auth.email}
                   required
                   leftIcon="mail-outline"
                   placeholder="student@university.edu"
@@ -137,27 +264,63 @@ export function AuthScreen() {
                 />
 
                 <FormField
-                  label="Password"
+                  label={t.auth.password}
                   required
                   leftIcon="lock-closed-outline"
-                  placeholder="Enter your password"
+                  placeholder={
+                    isSignUp ? 'Minimum 6 characters' : 'Enter your password'
+                  }
                   value={password}
                   onChangeText={setPassword}
                   secureTextEntry
                   autoCapitalize="none"
                 />
 
+                {isSignUp ? (
+                  <FormField
+                    label={t.auth.confirmPassword}
+                    required
+                    leftIcon="lock-closed-outline"
+                    placeholder="Re-enter your password"
+                    value={confirmPassword}
+                    onChangeText={setConfirmPassword}
+                    secureTextEntry
+                    autoCapitalize="none"
+                  />
+                ) : (
+                  <TouchableOpacity
+                    style={styles.forgotLink}
+                    onPress={() => {
+                      setResetEmail(email);
+                      setResetStatus(null);
+                      setResetOpen(true);
+                    }}
+                  >
+                    <Text style={styles.forgotLinkText}>{t.auth.forgotPassword}</Text>
+                  </TouchableOpacity>
+                )}
+
                 {localError || error ? (
                   <Text style={styles.errorText}>{localError ?? error}</Text>
                 ) : null}
 
                 <OnboardingPrimaryButton
-                  label="Sign In"
+                  label={isSignUp ? t.auth.createAccount : t.auth.signIn}
                   showArrow
-                  onPress={handleLiveSubmit}
+                  onPress={isSignUp ? handleSignUpSubmit : handleSignInSubmit}
                   loading={loading}
                   style={{ marginTop: 6 }}
                 />
+
+                <TouchableOpacity
+                  activeOpacity={0.85}
+                  style={styles.googleInlineBtn}
+                  onPress={handleGoogleAuth}
+                  disabled={loading}
+                >
+                  <Ionicons name="logo-google" size={16} color={welcomeColors.navy} />
+                  <Text style={styles.googleInlineText}>{t.auth.continueGoogle}</Text>
+                </TouchableOpacity>
 
                 <TouchableOpacity
                   activeOpacity={0.85}
@@ -165,37 +328,119 @@ export function AuthScreen() {
                   onPress={enterDemoMode}
                   disabled={loading}
                 >
-                  <Ionicons
-                    name="sparkles-outline"
-                    size={16}
-                    color={welcomeColors.teal}
-                  />
-                  <Text style={styles.demoBtnText}>
-                    Explore Interactive Demo (4 Roommates)
-                  </Text>
+                  <Ionicons name="sparkles-outline" size={16} color={welcomeColors.teal} />
+                  <Text style={styles.demoBtnText}>{t.auth.tryDemo}</Text>
                 </TouchableOpacity>
               </View>
 
               <TouchableOpacity
                 activeOpacity={0.75}
                 onPress={() => {
-                  if (!isLiveConfigured) {
-                    startDemoOnboarding();
-                  } else {
-                    setScreenView('landing');
-                  }
+                  setLocalError(null);
+                  setScreenView(isSignUp ? 'signin' : 'signup');
                 }}
                 style={styles.switchAuthLink}
               >
                 <Text style={styles.switchAuthText}>
-                  Don't have an account?{' '}
-                  <Text style={styles.switchAuthBold}>Create Account</Text>
+                  {isSignUp ? 'Already have an account? ' : "Don't have an account? "}
+                  <Text style={styles.switchAuthBold}>
+                    {isSignUp ? t.auth.signIn : t.auth.createAccount}
+                  </Text>
                 </Text>
               </TouchableOpacity>
             </View>
           </ScrollView>
         </KeyboardAvoidingView>
+
+        {renderForgotPasswordModal()}
+        {renderGoogleNoticeModal()}
       </SafeAreaView>
+    );
+  }
+
+  function renderForgotPasswordModal() {
+    return (
+      <ModalSheet
+        visible={resetOpen}
+        title={t.auth.resetTitle}
+        onClose={() => setResetOpen(false)}
+      >
+        <Text style={styles.legalBody}>{t.auth.resetSubtitle}</Text>
+        <View style={{ marginTop: spacing.md }}>
+          <FormField
+            label={t.auth.email}
+            required
+            leftIcon="mail-outline"
+            placeholder="student@university.edu"
+            value={resetEmail}
+            onChangeText={setResetEmail}
+            autoCapitalize="none"
+            keyboardType="email-address"
+          />
+        </View>
+        {resetStatus ? (
+          <View
+            style={[
+              styles.infoBanner,
+              resetStatus.type === 'ok'
+                ? { backgroundColor: '#E6F5F0' }
+                : { backgroundColor: '#FEECEB' },
+            ]}
+          >
+            <Ionicons
+              name={
+                resetStatus.type === 'ok'
+                  ? 'checkmark-circle-outline'
+                  : 'alert-circle-outline'
+              }
+              size={18}
+              color={resetStatus.type === 'ok' ? '#13795B' : '#B42318'}
+            />
+            <Text
+              style={[
+                styles.infoBannerText,
+                { color: resetStatus.type === 'ok' ? '#13795B' : '#B42318' },
+              ]}
+            >
+              {resetStatus.text}
+            </Text>
+          </View>
+        ) : null}
+        <PrimaryButton
+          label={t.auth.sendResetLink}
+          icon="mail-outline"
+          loading={resetBusy}
+          onPress={handleSendPasswordReset}
+        />
+      </ModalSheet>
+    );
+  }
+
+  function renderGoogleNoticeModal() {
+    return (
+      <ModalSheet
+        visible={googleNoticeOpen}
+        title={t.auth.continueGoogle}
+        onClose={() => setGoogleNoticeOpen(false)}
+      >
+        <View style={styles.infoBanner}>
+          <Ionicons name="logo-google" size={18} color={welcomeColors.navy} />
+          <Text style={styles.infoBannerText}>
+            On Web, Google Sign-In launches Firebase popup OAuth directly (make sure the
+            Google provider is enabled in Firebase Console → Authentication → Sign-in
+            method). On mobile Expo Go, add EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID (or iOS /
+            Android client IDs) in `.env`.
+          </Text>
+        </View>
+        <PrimaryButton
+          label={t.auth.tryDemo}
+          icon="play-circle-outline"
+          onPress={() => {
+            setGoogleNoticeOpen(false);
+            enterDemoMode();
+          }}
+        />
+      </ModalSheet>
     );
   }
 
@@ -211,28 +456,21 @@ export function AuthScreen() {
           showsVerticalScrollIndicator={false}
         >
           <View style={styles.responsiveFrame}>
-            {/* Upper Section (~65%): Brand, Headline, Features & Neighborhood */}
             <View style={styles.upperSection}>
               <View style={styles.blobTopLeft} />
               <View style={styles.blobMidRight} />
               <View style={styles.dotLeft} />
 
+              <View style={styles.landingLangWrap}>{renderLanguageBar()}</View>
               <BrandHeader />
               <WelcomeHeadline />
               <FeatureList />
               <NeighborhoodIllustration />
             </View>
 
-            {/* Lower Section (~35%): Rounded Authentication Panel */}
             <AuthenticationPanel
               onSignIn={openSignInPage}
-              onCreateAccount={() => {
-                if (!isLiveConfigured) {
-                  startDemoOnboarding();
-                } else {
-                  startDemoOnboarding();
-                }
-              }}
+              onCreateAccount={openSignUpPage}
               onGoogle={handleGoogleAuth}
               onPressTerms={() => setLegalDoc('terms')}
               onPressPrivacy={() => setLegalDoc('privacy')}
@@ -241,40 +479,9 @@ export function AuthScreen() {
         </ScrollView>
       </KeyboardAvoidingView>
 
-      {/* Google OAuth Integration Notice Modal */}
-      <ModalSheet
-        visible={googleNoticeOpen}
-        title="Continue with Google"
-        onClose={() => setGoogleNoticeOpen(false)}
-      >
-        <View style={styles.infoBanner}>
-          <Ionicons
-            name="logo-google"
-            size={18}
-            color={welcomeColors.navy}
-          />
-          <Text style={styles.infoBannerText}>
-            {isLiveConfigured
-              ? 'Enable Google Sign-In under Firebase Console → Authentication → Sign-in method → Google to turn on one-tap Google login. Use Email / Password or Interactive Demo for now.'
-              : 'Google OAuth requires enabling Google Sign-In in your Firebase project. No fake login is performed.'}
-          </Text>
-        </View>
-        <TouchableOpacity
-          activeOpacity={0.85}
-          style={styles.demoBtn}
-          onPress={() => {
-            setGoogleNoticeOpen(false);
-            enterDemoMode();
-          }}
-        >
-          <Ionicons name="sparkles-outline" size={16} color={welcomeColors.teal} />
-          <Text style={styles.demoBtnText}>
-            Explore Interactive Demo (4 Roommates)
-          </Text>
-        </TouchableOpacity>
-      </ModalSheet>
+      {renderGoogleNoticeModal()}
+      {renderForgotPasswordModal()}
 
-      {/* Terms of Service / Privacy Policy Modal */}
       <ModalSheet
         visible={legalDoc !== null}
         title={legalDoc === 'terms' ? 'Terms of Service' : 'Privacy Policy'}
@@ -282,8 +489,8 @@ export function AuthScreen() {
       >
         <Text style={styles.legalBody}>
           {legalDoc === 'terms'
-            ? 'ROOMMATE HUB is a shared-living coordination platform for students. Expense payment statuses are manual self-reports and do not verify external bank transfers. Chore completion photos are user-submitted evidence visible only to active members of your room.'
-            : 'ROOMMATE HUB enforces privacy by default using room-scoped Row Level Security (RLS) and private storage buckets for receipt scans and chore completion photos. Your data is accessible only to active members of your shared room.'}
+            ? 'Roommate Hub helps students coordinate shared chores and expenses globally. Payment statuses are manually self-reported and do not constitute banking or escrow services.'
+            : 'Roommate Hub keeps room data strictly scoped to authenticated room members via Firebase Authentication and Cloud Firestore Security Rules.'}
         </Text>
       </ModalSheet>
     </SafeAreaView>
@@ -291,50 +498,45 @@ export function AuthScreen() {
 }
 
 const styles = StyleSheet.create({
-  safe: {
-    flex: 1,
-    backgroundColor: welcomeColors.background,
-  },
-  flex: {
-    flex: 1,
-  },
-  scrollContent: {
-    flexGrow: 1,
+  safe: { flex: 1, backgroundColor: welcomeColors.background },
+  flex: { flex: 1 },
+  scrollContent: { flexGrow: 1, justifyContent: 'space-between' },
+  responsiveFrame: { flex: 1, width: '100%', maxWidth: 480, alignSelf: 'center' },
+  upperSection: { paddingTop: 14, position: 'relative', overflow: 'hidden' },
+  landingLangWrap: { alignItems: 'flex-end', paddingHorizontal: 18, marginBottom: 4 },
+  topActionRow: {
+    flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: welcomeColors.background,
-  },
-  responsiveFrame: {
-    flex: 1,
-    width: '100%',
-    maxWidth: 460,
     justifyContent: 'space-between',
-    backgroundColor: welcomeColors.background,
+    marginBottom: 8,
   },
-  upperSection: {
-    flexGrow: 1,
-    position: 'relative',
-    paddingHorizontal: 22,
-    paddingTop: 18,
-    paddingBottom: 122,
-    overflow: 'hidden',
+  langRow: { flexDirection: 'row', gap: 5 },
+  langPill: {
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: 999,
+    backgroundColor: '#E8F0F3',
   },
+  langPillActive: { backgroundColor: welcomeColors.navy },
+  langPillText: { fontSize: 11, fontWeight: '700', color: welcomeColors.navy },
+  langPillTextActive: { color: welcomeColors.white },
   blobTopLeft: {
     position: 'absolute',
-    top: -65,
-    left: -55,
-    width: 190,
-    height: 190,
-    borderRadius: 95,
-    backgroundColor: '#E5F2F6',
+    top: -40,
+    left: -40,
+    width: 140,
+    height: 140,
+    borderRadius: 70,
+    backgroundColor: '#EAF4F6',
   },
   blobMidRight: {
     position: 'absolute',
-    top: 46,
-    right: -70,
-    width: 210,
-    height: 210,
-    borderRadius: 105,
-    backgroundColor: '#E8F4F7',
+    top: 120,
+    right: -35,
+    width: 110,
+    height: 110,
+    borderRadius: 55,
+    backgroundColor: '#F4F1FA',
   },
   dotLeft: {
     position: 'absolute',
@@ -344,6 +546,54 @@ const styles = StyleSheet.create({
     height: 22,
     borderRadius: 11,
     backgroundColor: '#E0EEF4',
+  },
+  signInScroll: {
+    flexGrow: 1,
+    padding: 20,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  signInFrame: { width: '100%', maxWidth: 440 },
+  backBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 14,
+    backgroundColor: welcomeColors.white,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: welcomeColors.lightBorder,
+  },
+  signInBrandWrap: { alignItems: 'flex-start', marginBottom: 4 },
+  signInHeading: {
+    fontSize: 28,
+    fontWeight: '800',
+    color: welcomeColors.navy,
+    letterSpacing: -0.4,
+  },
+  signInSubtitle: {
+    fontSize: 14.5,
+    color: welcomeColors.secondaryText,
+    marginTop: 6,
+    marginBottom: 18,
+    lineHeight: 21,
+  },
+  signInCard: {
+    backgroundColor: welcomeColors.white,
+    borderRadius: 20,
+    padding: 18,
+    borderWidth: 1,
+    borderColor: welcomeColors.lightBorder,
+  },
+  forgotLink: {
+    alignSelf: 'flex-end',
+    marginTop: -6,
+    marginBottom: 10,
+  },
+  forgotLinkText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: welcomeColors.teal,
   },
   infoBanner: {
     flexDirection: 'row',
@@ -366,8 +616,25 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     marginBottom: spacing.sm,
   },
+  googleInlineBtn: {
+    marginTop: 10,
+    backgroundColor: welcomeColors.white,
+    borderWidth: 1,
+    borderColor: welcomeColors.lightBorder,
+    borderRadius: 999,
+    height: 44,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  googleInlineText: {
+    fontSize: 13.5,
+    fontWeight: '700',
+    color: welcomeColors.navy,
+  },
   demoBtn: {
-    marginTop: spacing.md,
+    marginTop: 10,
     backgroundColor: welcomeColors.lightTeal,
     borderRadius: 999,
     height: 44,
@@ -381,60 +648,15 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: welcomeColors.navy,
   },
-  legalBody: {
-    fontSize: 14,
-    color: welcomeColors.secondaryText,
-    lineHeight: 21,
-  },
-  signInScroll: {
-    flexGrow: 1,
-    alignItems: 'center',
-    paddingHorizontal: 20,
-    paddingBottom: 32,
-  },
-  signInFrame: {
-    width: '100%',
-    maxWidth: 460,
-  },
-  signInTopBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingTop: 8,
-    paddingBottom: 14,
-  },
-  signInBackBtn: {
-    width: 36,
-    height: 36,
-    alignItems: 'flex-start',
-    justifyContent: 'center',
-  },
-  signInTopTitle: {
-    fontSize: 12.5,
-    fontWeight: '700',
-    color: welcomeColors.secondaryText,
-    letterSpacing: 0.7,
-  },
-  signInCard: {
-    backgroundColor: welcomeColors.white,
-    borderRadius: 24,
-    padding: 18,
-    shadowColor: '#172B4D',
-    shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.06,
-    shadowRadius: 16,
-    elevation: 3,
-  },
   switchAuthLink: {
     marginTop: 18,
     alignItems: 'center',
   },
-  switchAuthText: {
-    fontSize: 13.5,
+  switchAuthText: { fontSize: 14, color: welcomeColors.secondaryText },
+  switchAuthBold: { color: welcomeColors.teal, fontWeight: '700' },
+  legalBody: {
+    fontSize: 14,
     color: welcomeColors.secondaryText,
-  },
-  switchAuthBold: {
-    color: welcomeColors.teal,
-    fontWeight: '700',
+    lineHeight: 21,
   },
 });

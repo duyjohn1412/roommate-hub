@@ -1,7 +1,15 @@
 {
   "auth": {
     "providers": {
-      "emailPassword": true
+      "emailPassword": true,
+      "googleSignIn": {
+        "oAuthBrandDisplayName": "Roommate Hub",
+        "supportEmail": "banhtrang1x23@gmail.com",
+        "authorizedRedirectUris": [
+          "https://roommate-hub-cosmo-2027.firebaseapp.com/__/auth/handler",
+          "http://localhost:8081"
+        ]
+      }
     }
   },
   "firestore": {

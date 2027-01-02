@@ -49,6 +49,11 @@ export interface CreateChoreInput {
   dueAt: string;
 }
 
+export interface UpdateChoreInput extends CreateChoreInput {
+  choreId: string;
+  assignmentId: string;
+}
+
 export interface CompleteChoreResult {
   completed: ChoreAssignment;
   nextAssignment: ChoreAssignment | null;
@@ -130,6 +135,13 @@ export interface RoommateRepository {
     actorId: string,
   ): Promise<RoomSettings>;
   createChore(input: CreateChoreInput, actorId: string): Promise<ChoreAssignment>;
+  updateChore?(input: UpdateChoreInput, actorId: string): Promise<ChoreAssignment>;
+  deleteChore?(input: {
+    roomId: string;
+    choreId: string;
+    assignmentId: string;
+    actorId: string;
+  }): Promise<void>;
   startChore(assignmentId: string, actorId: string, roomId?: string): Promise<void>;
   reassignChore(
     assignmentId: string,

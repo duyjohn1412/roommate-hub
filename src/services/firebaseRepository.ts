@@ -18,6 +18,7 @@ import { getDownloadURL, ref, uploadBytes } from 'firebase/storage';
 import { getFirebaseAuth, getFirebaseStorage, getFirestoreDb } from '../lib/firebase';
 import { appConfig } from '../lib/config';
 import { extractReceiptWithGemini } from '../lib/geminiReceipt';
+import { compressImageForCrossDevice } from '../lib/imageCompression';
 import {
   buildNextChoreCycle,
   canSubmitCameraEvidence,
@@ -67,6 +68,7 @@ import type {
   ReminderCheckResult,
   RoommateRepository,
   ScanReceiptInput,
+  UpdateChoreInput,
   UpdateRoomInfoInput,
 } from './repository';
 
@@ -141,7 +143,10 @@ async function uploadRoomImageWithFallback(
     const downloadUrl = await getDownloadURL(fileRef);
     return { storagePath, previewUrl: downloadUrl };
   } catch {
-    return { storagePath, previewUrl: localUri };
+    // Fallback for Firebase Spark Free tier (when Cloud Storage isn't enabled):
+    // compress to a compact JPEG data URI (<380 KB) so 2 devices see each other's photos via Firestore.
+    const compressed = await compressImageForCrossDevice(localUri);
+    return { storagePath, previewUrl: compressed };
   }
 }
 
@@ -790,6 +795,95 @@ export const firebaseRepository: RoommateRepository = {
     await batch.commit();
 
     return { ...assignment, chore };
+  },
+
+  async updateChore(input: UpdateChoreInput, actorId: string): Promise<ChoreAssignment> {
+    const db = getFirestoreDb();
+    const now = new Date().toISOString();
+    const choreRef = doc(db, 'rooms', input.roomId, 'chores', input.choreId);
+    const assignRef = doc(db, 'rooms', input.roomId, 'choreAssignments', input.assignmentId);
+    const [choreSnap, assignSnap] = await Promise.all([getDoc(choreRef), getDoc(assignRef)]);
+    if (!choreSnap.exists() || !assignSnap.exists()) {
+      throw new Error('Chore or assignment not found.');
+    }
+
+    const updatedChore: Chore = {
+      ...(choreSnap.data() as Chore),
+      title: input.title.trim(),
+      description: input.description?.trim() || null,
+      assignmentMode: input.assignmentMode,
+      recurrenceRule: input.recurrenceRule ?? null,
+      checklist: (input.checklist ?? []).map((i) => i.trim()).filter(Boolean),
+      completionInstructions: input.completionInstructions?.trim() || null,
+    };
+
+    const existingAssign = assignSnap.data() as ChoreAssignment;
+    const updatedAssign: ChoreAssignment = {
+      ...existingAssign,
+      assigneeId: input.assigneeId,
+      dueAt: input.dueAt,
+      updatedAt: now,
+    };
+
+    const profile = await getCurrentProfileSummary(actorId);
+    const batch = writeBatch(db);
+    batch.update(choreRef, {
+      title: updatedChore.title,
+      description: updatedChore.description,
+      assignmentMode: updatedChore.assignmentMode,
+      recurrenceRule: updatedChore.recurrenceRule,
+      checklist: updatedChore.checklist,
+      completionInstructions: updatedChore.completionInstructions,
+    });
+    batch.update(assignRef, {
+      assigneeId: updatedAssign.assigneeId,
+      dueAt: updatedAssign.dueAt,
+      updatedAt: now,
+    });
+    const logId = makeId('act');
+    batch.set(doc(db, 'rooms', input.roomId, 'activityLogs', logId), {
+      id: logId,
+      roomId: input.roomId,
+      actorId,
+      eventType: 'chore_updated',
+      entityType: 'chore',
+      entityId: input.choreId,
+      summary: `${profile.displayName} updated chore "${updatedChore.title}"`,
+      createdAt: now,
+    });
+    await batch.commit();
+    return { ...updatedAssign, chore: updatedChore };
+  },
+
+  async deleteChore(input: {
+    roomId: string;
+    choreId: string;
+    assignmentId: string;
+    actorId: string;
+  }): Promise<void> {
+    const db = getFirestoreDb();
+    const choreRef = doc(db, 'rooms', input.roomId, 'chores', input.choreId);
+    const assignRef = doc(db, 'rooms', input.roomId, 'choreAssignments', input.assignmentId);
+    const choreSnap = await getDoc(choreRef);
+    const title = choreSnap.exists() ? String(choreSnap.data().title ?? 'chore') : 'chore';
+    const profile = await getCurrentProfileSummary(input.actorId);
+    const now = new Date().toISOString();
+
+    const batch = writeBatch(db);
+    batch.delete(assignRef);
+    batch.delete(choreRef);
+    const logId = makeId('act');
+    batch.set(doc(db, 'rooms', input.roomId, 'activityLogs', logId), {
+      id: logId,
+      roomId: input.roomId,
+      actorId: input.actorId,
+      eventType: 'chore_deleted',
+      entityType: 'chore',
+      entityId: input.choreId,
+      summary: `${profile.displayName} deleted chore "${title}"`,
+      createdAt: now,
+    });
+    await batch.commit();
   },
 
   async startChore(assignmentId: string, actorId: string, roomId?: string): Promise<void> {

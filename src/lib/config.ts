@@ -35,6 +35,9 @@ const receiptApiUrl = process.env.EXPO_PUBLIC_RECEIPT_API_URL?.trim() ?? '';
 // Read strictly from local `.env` (never hardcode a Gemini API key in source control!)
 const geminiApiKey = process.env.EXPO_PUBLIC_GEMINI_API_KEY?.trim() ?? '';
 const geminiModel = process.env.EXPO_PUBLIC_GEMINI_MODEL?.trim() || 'gemini-helium';
+const googleWebClientId = process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID?.trim() ?? '';
+const googleIosClientId = process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID?.trim() ?? '';
+const googleAndroidClientId = process.env.EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID?.trim() ?? '';
 
 export const appConfig = {
   firebase: {
@@ -49,6 +52,12 @@ export const appConfig = {
   receiptApiUrl,
   geminiApiKey,
   geminiModel,
+  googleAuth: {
+    webClientId: googleWebClientId,
+    iosClientId: googleIosClientId,
+    androidClientId: googleAndroidClientId,
+    isMobileConfigured: Boolean(googleWebClientId || googleIosClientId || googleAndroidClientId),
+  },
   isFirebaseConfigured:
     firebaseApiKey.length > 0 &&
     firebaseProjectId.length > 0 &&

@@ -104,7 +104,7 @@ service cloud.firestore {
     //   - splitMethod: 'equal' | 'custom' | 'percentage' | 'item_based' (required, immutable)
     //   - dueAt: timestamp | ISO 8601 string (required, immutable)
     //   - receiptStoragePath: string | null (optional, scoped to roomId, <= 500 chars)
-    //   - receiptPreviewUrl: string | null (optional, <= 2048 chars, http/https URL)
+    //   - receiptPreviewUrl: string | null (optional, <= 2048 chars http/https URL or <= 450000 chars base64 image data URI)
     //   - needsReview: bool (required, immutable)
     //   - createdAt: timestamp | ISO 8601 string (required, immutable)
     //   - items: list<map> (required, immutable, <= 200 items)
@@ -199,6 +199,19 @@ service cloud.firestore {
       return !(field in data) ||
         data[field] == null ||
         isValidUrl(data[field]);
+    }
+
+    function isValidImageUri(url) {
+      return url is string && (
+        (url.size() <= 2048 && (url.matches("^https://.*") || url.matches("^http://.*"))) ||
+        (url.size() <= 450000 && url.matches("^data:image/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$"))
+      );
+    }
+
+    function isValidOptionalNullableImageUri(data, field) {
+      return !(field in data) ||
+        data[field] == null ||
+        isValidImageUri(data[field]);
     }
 
     function isValidDateString(dateStr) {
@@ -435,7 +448,7 @@ service cloud.firestore {
         data.splitMethod in ['equal', 'custom', 'percentage', 'item_based'] &&
         isValidDateOrTimestamp(data.dueAt) &&
         isValidOptionalNullableRoomPath(data, 'receiptStoragePath', roomId) &&
-        isValidOptionalNullableUrl(data, 'receiptPreviewUrl') &&
+        isValidOptionalNullableImageUri(data, 'receiptPreviewUrl') &&
         data.needsReview is bool &&
         isValidDateOrTimestamp(data.createdAt) &&
         data.items is list &&
@@ -659,7 +672,8 @@ service cloud.firestore {
           isValidChore(request.resource.data, roomId, choreId) &&
           areImmutableFieldsUnchanged(['id', 'roomId', 'createdBy', 'createdAt']);
 
-        allow delete: if isRoomOwner(roomId);
+        allow delete: if isRoomOwner(roomId) ||
+          (isRoomMember(roomId) && resource.data.createdBy == request.auth.uid);
       }
 
       // 4c. Chore Assignments
@@ -677,7 +691,10 @@ service cloud.firestore {
           areImmutableFieldsUnchanged(['id', 'choreId', 'roomId', 'createdAt']) &&
           (isCompletingOwnChore() || isValidNonCompletionAssignmentUpdate(roomId));
 
-        allow delete: if isRoomOwner(roomId);
+        allow delete: if isRoomOwner(roomId) ||
+          (isRoomMember(roomId) &&
+            exists(/databases/$(database)/documents/rooms/$(roomId)/chores/$(resource.data.choreId)) &&
+            get(/databases/$(database)/documents/rooms/$(roomId)/chores/$(resource.data.choreId)).data.createdBy == request.auth.uid);
       }
 
       // 4d. Expenses (financial records are non-deletable; core amounts are immutable)

@@ -3,12 +3,18 @@ import React, {
   useCallback,
   useContext,
   useEffect,
+  useRef,
   useState,
 } from 'react';
+import { Platform } from 'react-native';
 import {
   createUserWithEmailAndPassword,
+  GoogleAuthProvider,
   onAuthStateChanged,
+  sendPasswordResetEmail,
+  signInWithCredential,
   signInWithEmailAndPassword,
+  signInWithPopup,
   signOut as firebaseSignOut,
   updateProfile,
 } from 'firebase/auth';
@@ -23,6 +29,10 @@ import {
 } from 'firebase/firestore';
 import { getFirebaseAuth, getFirestoreDb } from '../lib/firebase';
 import { appConfig } from '../lib/config';
+import {
+  requestPushPermissionsAsync,
+  triggerLocalPushNotification,
+} from '../lib/pushNotifications';
 import {
   demoRepository,
   firebaseRepository,
@@ -49,6 +59,8 @@ interface AppContextValue {
   switchDemoUser: (userId: string) => Promise<void>;
   signInLive: (email: string, password: string) => Promise<void>;
   signUpLive: (email: string, password: string, displayName: string) => Promise<void>;
+  signInWithGoogle: (idToken?: string) => Promise<void>;
+  sendPasswordReset: (email: string) => Promise<void>;
   signOut: () => Promise<void>;
   refresh: () => Promise<void>;
   setActiveRoom: (roomId: string) => Promise<void>;
@@ -67,6 +79,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [snapshot, setSnapshot] = useState<RoomSnapshot | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const seenNotifIdsRef = useRef<Set<string>>(new Set());
+  const seededInitialNotifsRef = useRef(false);
 
   const repository = mode === 'live' ? firebaseRepository : demoRepository;
 
@@ -124,10 +138,31 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const switchDemoUser = useCallback(
     async (userId: string) => {
       if (mode !== 'demo' || !activeRoomId) return;
+      seededInitialNotifsRef.current = false;
       setCurrentUserId(userId);
       await loadSnapshot('demo', activeRoomId, userId);
     },
     [activeRoomId, loadSnapshot, mode],
+  );
+
+  const ensureProfileDoc = useCallback(
+    async (uid: string, displayName: string | null, avatarUrl: string | null) => {
+      const db = getFirestoreDb();
+      const profileRef = doc(db, 'profiles', uid);
+      const snap = await getDoc(profileRef);
+      if (!snap.exists()) {
+        await setDoc(profileRef, {
+          id: uid,
+          displayName: displayName?.trim() || 'Student',
+          avatarUrl,
+          locale: 'en-US',
+          originLabel: null,
+          onboardingCompleted: false,
+          createdAt: new Date().toISOString(),
+        });
+      }
+    },
+    [],
   );
 
   const lookupFirstLiveRoom = useCallback(
@@ -204,6 +239,52 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [lookupFirstLiveRoom],
   );
 
+  const signInWithGoogle = useCallback(
+    async (idToken?: string) => {
+      setLoading(true);
+      setError(null);
+      try {
+        const auth = getFirebaseAuth();
+        let user;
+        if (idToken) {
+          const cred = await signInWithCredential(
+            auth,
+            GoogleAuthProvider.credential(idToken),
+          );
+          user = cred.user;
+        } else if (Platform.OS === 'web') {
+          const provider = new GoogleAuthProvider();
+          provider.setCustomParameters({ prompt: 'select_account' });
+          const cred = await signInWithPopup(auth, provider);
+          user = cred.user;
+        } else {
+          throw new Error(
+            'Google OAuth Client ID is not configured yet for mobile Expo Go. Use Email/Password or configure EXPO_PUBLIC_GOOGLE_*_CLIENT_ID.',
+          );
+        }
+        await ensureProfileDoc(user.uid, user.displayName, user.photoURL);
+        setMode('live');
+        setCurrentUserId(user.uid);
+        await lookupFirstLiveRoom(user.uid);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Google Sign-In failed');
+        throw err;
+      } finally {
+        setLoading(false);
+      }
+    },
+    [ensureProfileDoc, lookupFirstLiveRoom],
+  );
+
+  const sendPasswordReset = useCallback(async (email: string) => {
+    const cleanEmail = email.trim();
+    if (!cleanEmail) {
+      throw new Error('Please enter your email address.');
+    }
+    const auth = getFirebaseAuth();
+    await sendPasswordResetEmail(auth, cleanEmail);
+  }, []);
+
   const setActiveRoom = useCallback(
     async (roomId: string) => {
       if (!currentUserId) return;
@@ -248,6 +329,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     if (mode === 'live' && appConfig.isFirebaseConfigured) {
       await firebaseSignOut(getFirebaseAuth());
     }
+    seenNotifIdsRef.current.clear();
+    seededInitialNotifsRef.current = false;
     setSnapshot(null);
     setActiveRoomId(null);
     setCurrentUserId(null);
@@ -258,6 +341,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const resetDemo = useCallback(async () => {
     setLoading(true);
     try {
+      seenNotifIdsRef.current.clear();
+      seededInitialNotifsRef.current = false;
       const fresh = await resetDemoDatabase();
       setCurrentUserId('user-alex');
       setActiveRoomId(fresh.room.id);
@@ -290,6 +375,36 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     });
   }, [activeRoomId, currentUserId, loadSnapshot, mode, stage]);
 
+  // Request mobile push notification permission once user enters a room
+  useEffect(() => {
+    if (stage !== 'ready') return;
+    requestPushPermissionsAsync().catch(() => {});
+  }, [stage]);
+
+  // Fire local device push notification when a NEW unread alert arrives
+  useEffect(() => {
+    if (stage !== 'ready' || !snapshot) return;
+    if (!seededInitialNotifsRef.current) {
+      for (const n of snapshot.notifications) {
+        seenNotifIdsRef.current.add(n.id);
+      }
+      seededInitialNotifsRef.current = true;
+      return;
+    }
+    for (const n of snapshot.notifications) {
+      if (!seenNotifIdsRef.current.has(n.id)) {
+        seenNotifIdsRef.current.add(n.id);
+        if (!n.readAt) {
+          triggerLocalPushNotification({
+            title: n.title,
+            body: n.body,
+            data: { notificationId: n.id, type: n.type },
+          }).catch(() => {});
+        }
+      }
+    }
+  }, [snapshot, stage]);
+
   return (
     <AppContext.Provider
       value={{
@@ -307,6 +422,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         switchDemoUser,
         signInLive,
         signUpLive,
+        signInWithGoogle,
+        sendPasswordReset,
         signOut,
         refresh,
         setActiveRoom,
