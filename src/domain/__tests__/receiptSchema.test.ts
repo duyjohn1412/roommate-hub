@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { evaluateReceiptExtraction } from '../receiptSchema';
+import { extractTextFromInteractionResponse } from '../../lib/geminiReceipt';
 
 describe('evaluateReceiptExtraction', () => {
   it('accepts a clean, balanced receipt without warnings', () => {
@@ -82,5 +83,32 @@ describe('evaluateReceiptExtraction', () => {
     expect(result.needsReview).toBe(true);
     expect(result.extraction.totalMinor).toBe(2000);
     expect(result.warnings.some((w) => /instruction-like/i.test(w))).toBe(true);
+  });
+});
+
+describe('extractTextFromInteractionResponse', () => {
+  it('extracts JSON text from the Gemini v1beta/interactions steps schema', () => {
+    const sampleResponse = {
+      status: 'completed',
+      steps: [
+        { type: 'thought', signature: 'sig-123' },
+        {
+          type: 'model_output',
+          content: [{ type: 'text', text: '{"merchant":"Target","total_minor":1250}' }],
+        },
+      ],
+    };
+    expect(extractTextFromInteractionResponse(sampleResponse)).toBe(
+      '{"merchant":"Target","total_minor":1250}',
+    );
+  });
+
+  it('supports output_text shortcut and throws when missing', () => {
+    expect(extractTextFromInteractionResponse({ output_text: '{"ok":true}' })).toBe(
+      '{"ok":true}',
+    );
+    expect(() => extractTextFromInteractionResponse({ status: 'completed', steps: [] })).toThrow(
+      /did not contain a text output/i,
+    );
   });
 });

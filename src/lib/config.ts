@@ -32,6 +32,9 @@ const firebaseAppId =
   process.env.EXPO_PUBLIC_FIREBASE_APP_ID?.trim() || DEFAULT_FIREBASE_CONFIG.appId;
 const firebaseDatabaseId = process.env.EXPO_PUBLIC_FIREBASE_DATABASE_ID?.trim() ?? '';
 const receiptApiUrl = process.env.EXPO_PUBLIC_RECEIPT_API_URL?.trim() ?? '';
+// Read strictly from local `.env` (never hardcode a Gemini API key in source control!)
+const geminiApiKey = process.env.EXPO_PUBLIC_GEMINI_API_KEY?.trim() ?? '';
+const geminiModel = process.env.EXPO_PUBLIC_GEMINI_MODEL?.trim() || 'gemini-helium';
 
 export const appConfig = {
   firebase: {
@@ -44,8 +47,11 @@ export const appConfig = {
   },
   firebaseDatabaseId,
   receiptApiUrl,
+  geminiApiKey,
+  geminiModel,
   isFirebaseConfigured:
     firebaseApiKey.length > 0 &&
     firebaseProjectId.length > 0 &&
     firebaseAppId.length > 0,
+  isGeminiConfigured: geminiApiKey.length > 0,
 } as const;

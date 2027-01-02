@@ -42,8 +42,17 @@ EXPO_PUBLIC_RECEIPT_API_URL=
 
 > `.env` is strictly gitignored. Never commit credentials or private API keys.
 
-## Optional Gemini Receipt Extraction Endpoint
-To connect real server-side Gemini multimodal receipt scanning (`gemini-helium`), host a small HTTPS endpoint accepting `{ roomId, storagePath, imageBase64, mimeType }` with `GEMINI_API_KEY` stored securely on the server, and set `EXPO_PUBLIC_RECEIPT_API_URL` in `.env`. Without it, the app still provides the complete manual review & editing flow and Demo Mode presets.
+## Gemini Multimodal Receipt Extraction (`gemini-helium`)
+Roommate Hub calls the **Gemini Interactions API** (`POST https://generativelanguage.googleapis.com/v1beta/interactions`, `store: false`) with structured JSON output validated by Zod (`evaluateReceiptExtraction`):
+
+1. **Local / Hackathon Demo (quickest):** Add these variables to your local gitignored `.env` file (never commit real API keys to GitHub):
+   ```env
+   EXPO_PUBLIC_GEMINI_API_KEY=YOUR_GEMINI_API_KEY
+   EXPO_PUBLIC_GEMINI_MODEL=gemini-helium
+   ```
+   Supported fast/default models include `gemini-helium` (default) and `gemini-4-hydrogen`.
+
+2. **Production (recommended):** Host a server-side HTTPS proxy that keeps `GEMINI_API_KEY` strictly on the server (accepting `{ roomId, storagePath, mimeType }`) and set `EXPO_PUBLIC_RECEIPT_API_URL` in `.env` — the app always prefers `EXPO_PUBLIC_RECEIPT_API_URL` when configured.
 
 ## Deploying Rules & Indexes
 ```bash

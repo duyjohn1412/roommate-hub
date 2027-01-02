@@ -17,6 +17,7 @@ import {
 import { getDownloadURL, ref, uploadBytes } from 'firebase/storage';
 import { getFirebaseAuth, getFirebaseStorage, getFirestoreDb } from '../lib/firebase';
 import { appConfig } from '../lib/config';
+import { extractReceiptWithGemini } from '../lib/geminiReceipt';
 import {
   buildNextChoreCycle,
   canSubmitCameraEvidence,
@@ -1036,7 +1037,19 @@ export const firebaseRepository: RoommateRepository = {
       });
     }
 
-    // Safe human-in-the-loop fallback when no external Gemini endpoint is set
+    // Priority 2: Direct Gemini Interactions API when EXPO_PUBLIC_GEMINI_API_KEY is set in local `.env`
+    if (appConfig.geminiApiKey && input.photoUri) {
+      return extractReceiptWithGemini({
+        photoUri: input.photoUri,
+        mimeType: input.mimeType,
+        apiKey: appConfig.geminiApiKey,
+        model: appConfig.geminiModel,
+        storagePath,
+        previewUrl,
+      });
+    }
+
+    // Priority 3: Safe human-in-the-loop fallback when no Gemini endpoint or local key is set
     return evaluateReceiptExtraction(
       {
         merchant: null,
@@ -1048,7 +1061,7 @@ export const firebaseRepository: RoommateRepository = {
         total_minor: null,
         items: [],
         uncertainty_notes: [
-          'Receipt photo attached. Set EXPO_PUBLIC_RECEIPT_API_URL to enable live Gemini OCR, or enter the fields below manually.',
+          'Receipt photo attached. Set EXPO_PUBLIC_GEMINI_API_KEY (local .env) or EXPO_PUBLIC_RECEIPT_API_URL to enable live Gemini OCR, or enter the fields below manually.',
         ],
       },
       { storagePath, previewUrl },

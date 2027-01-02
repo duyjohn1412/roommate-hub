@@ -6,6 +6,8 @@ import {
 } from '../domain/choreRules';
 import { formatMinorUnits } from '../domain/currency';
 import { evaluateReceiptExtraction } from '../domain/receiptSchema';
+import { appConfig } from '../lib/config';
+import { extractReceiptWithGemini } from '../lib/geminiReceipt';
 import {
   selectChoresDueSoon,
   selectParticipantsForPaymentReminder,
@@ -1114,6 +1116,18 @@ export const demoRepository: RoommateRepository = {
   },
 
   async scanReceipt(input: ScanReceiptInput) {
+    // When user captures/selects a real receipt photo and a local Gemini key is configured, run live OCR
+    if (!input.demoPreset && input.photoUri && appConfig.geminiApiKey) {
+      return extractReceiptWithGemini({
+        photoUri: input.photoUri,
+        mimeType: input.mimeType,
+        apiKey: appConfig.geminiApiKey,
+        model: appConfig.geminiModel,
+        storagePath: `${input.roomId}/receipts/${Date.now()}.jpg`,
+        previewUrl: input.photoUri,
+      });
+    }
+
     await new Promise((resolve) => setTimeout(resolve, 600));
     const preset: DemoReceiptPreset = input.demoPreset ?? 'clean_usd';
     const raw = buildDemoReceiptPayload(preset);
