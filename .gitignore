@@ -1,5 +1,6 @@
 # Dependencies
 node_modules/
+functions/lib/
 
 # Expo & React Native
 .expo/

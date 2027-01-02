@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import {
   Alert,
   Image,
+  Modal,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -29,7 +30,12 @@ import {
 } from '../domain/splitEngine';
 import { strings } from '../lib/i18n';
 import type { DemoReceiptPreset } from '../services';
-import type { Expense, SplitMethod } from '../types/domain';
+import type {
+  Expense,
+  ReceiptExtractionResult,
+  SplitMethod,
+} from '../types/domain';
+import type { ReviewedReceiptDraft } from '../domain/receiptReview';
 import {
   Card,
   ChipSelector,
@@ -46,6 +52,17 @@ import { RecentExpensesSection } from '../components/split/RecentExpensesSection
 import { PaymentRemindersCard } from '../components/split/PaymentRemindersCard';
 import { ExpenseListItem } from '../components/split/ExpenseListItem';
 import { deriveExpensePaymentState } from '../components/split/PaymentStatusBadge';
+import {
+  ScanReceiptScreen,
+  type SelectedReceipt,
+} from './ScanReceiptScreen';
+import { ProcessingReceiptScreen } from './ProcessingReceiptScreen';
+import { ReviewReceiptScreen } from './ReviewReceiptScreen';
+import {
+  SplitExpenseScreen,
+  type SplitConfigDraft,
+} from './SplitExpenseScreen';
+import { ConfirmExpenseScreen } from './ConfirmExpenseScreen';
 import { colors, radii, spacing } from '../theme/tokens';
 
 interface EditableItem {
@@ -66,6 +83,22 @@ export function ExpensesScreen() {
   // All Expenses / Unpaid Filter Modal State
   const [allExpensesOpen, setAllExpensesOpen] = useState(false);
   const [expenseFilter, setExpenseFilter] = useState<ExpenseFilter>('all');
+
+  // Scan Receipt Full-Screen Capture, AI Processing, Review, Split & Confirm Flow
+  const [scanFlowStep, setScanFlowStep] = useState<
+    'closed' | 'scan' | 'processing' | 'review' | 'split' | 'confirm'
+  >('closed');
+  const [pendingReceipt, setPendingReceipt] = useState<SelectedReceipt | null>(
+    null,
+  );
+  const [pendingExtraction, setPendingExtraction] = useState<{
+    result: ReceiptExtractionResult;
+    localUri: string;
+  } | null>(null);
+  const [reviewedDraft, setReviewedDraft] =
+    useState<ReviewedReceiptDraft | null>(null);
+  const [splitDraft, setSplitDraft] = useState<SplitConfigDraft | null>(null);
+  const [expenseCreatedSuccess, setExpenseCreatedSuccess] = useState(false);
 
   // Create / AI Scan Modal State
   const [createOpen, setCreateOpen] = useState(false);
@@ -133,8 +166,11 @@ export function ExpensesScreen() {
 
   const openScanFlow = () => {
     resetForm();
-    setEntryMode('scan');
-    setCreateOpen(true);
+    setPendingReceipt(null);
+    setPendingExtraction(null);
+    setReviewedDraft(null);
+    setSplitDraft(null);
+    setScanFlowStep('scan');
   };
 
   const openManualFlow = () => {
@@ -162,6 +198,34 @@ export function ExpensesScreen() {
     } finally {
       setSendingReminders(false);
     }
+  };
+
+  const applyReviewedDraft = (draft: ReviewedReceiptDraft) => {
+    setReceiptStoragePath(draft.storagePath);
+    setReceiptUri(draft.previewUrl ?? draft.localUri);
+    setExtractionWarnings(draft.warnings);
+    setNeedsReview(draft.needsReview);
+    setCurrencyCode(draft.currencyCode);
+    setMerchant(draft.merchant);
+    setTitle(draft.merchant);
+    setTransactionDate(draft.transactionDate);
+    setTotalInput(minorToInputString(draft.totalMinor, draft.currencyCode));
+    const defaultAssignees =
+      selectedParticipantIds.length > 0
+        ? selectedParticipantIds
+        : members.map((m) => m.userId);
+    setItems(
+      draft.items.map((item) => ({
+        id: item.id,
+        name: item.name,
+        quantity: String(item.quantity),
+        lineTotalInput: minorToInputString(
+          item.lineTotalMinor,
+          draft.currencyCode,
+        ),
+        assignedUserIds: [...defaultAssignees],
+      })),
+    );
   };
 
   const applyExtraction = (result: Awaited<ReturnType<typeof repository.scanReceipt>>) => {
@@ -523,6 +587,119 @@ export function ExpensesScreen() {
         </View>
       </ScrollView>
 
+      {/* Scan Receipt (Step 1), AI Processing (Step 2), Review (Step 3), Split & Confirm Flow */}
+      <Modal
+        visible={scanFlowStep !== 'closed'}
+        animationType="slide"
+        presentationStyle="fullScreen"
+        onRequestClose={() => {
+          if (scanFlowStep === 'confirm') {
+            setScanFlowStep('split');
+          } else if (scanFlowStep === 'split') {
+            setScanFlowStep('review');
+          } else if (scanFlowStep === 'processing' || scanFlowStep === 'review') {
+            setScanFlowStep('scan');
+          } else {
+            setPendingReceipt(null);
+            setPendingExtraction(null);
+            setReviewedDraft(null);
+            setSplitDraft(null);
+            setScanFlowStep('closed');
+          }
+        }}
+      >
+        {scanFlowStep === 'confirm' && reviewedDraft && splitDraft ? (
+          <ConfirmExpenseScreen
+            roomId={room.id}
+            draft={reviewedDraft}
+            split={splitDraft}
+            members={members}
+            currentUserId={currentUserId}
+            repository={repository}
+            onGoBackAndEdit={() => setScanFlowStep('split')}
+            onExpenseCreated={async (created) => {
+              setPendingReceipt(null);
+              setPendingExtraction(null);
+              setReviewedDraft(null);
+              setSplitDraft(null);
+              setScanFlowStep('closed');
+              setExpenseCreatedSuccess(true);
+              setSelectedExpense(created);
+              await refresh();
+            }}
+          />
+        ) : scanFlowStep === 'split' && reviewedDraft ? (
+          <SplitExpenseScreen
+            draft={reviewedDraft}
+            members={members}
+            currentUserId={currentUserId}
+            initialSplit={splitDraft}
+            onBack={(currentSplit) => {
+              setSplitDraft(currentSplit);
+              setScanFlowStep('review');
+            }}
+            onReviewSplit={(split) => {
+              setSplitDraft(split);
+              setScanFlowStep('confirm');
+            }}
+          />
+        ) : scanFlowStep === 'review' && pendingExtraction ? (
+          <ReviewReceiptScreen
+            extractionResult={pendingExtraction.result}
+            localUri={pendingExtraction.localUri}
+            defaultCurrency={room.defaultCurrency}
+            initialDraft={reviewedDraft}
+            onBack={() => setScanFlowStep('scan')}
+            onRescan={() => {
+              setPendingExtraction(null);
+              setReviewedDraft(null);
+              setSplitDraft(null);
+              setScanFlowStep('scan');
+            }}
+            onContinueToSplit={(draft) => {
+              setReviewedDraft(draft);
+              setScanFlowStep('split');
+            }}
+          />
+        ) : scanFlowStep === 'processing' && pendingReceipt ? (
+          <ProcessingReceiptScreen
+            roomId={room.id}
+            receipt={pendingReceipt}
+            repository={repository}
+            onBack={() => setScanFlowStep('scan')}
+            onExtractionComplete={(result, localUri) => {
+              setPendingExtraction({ result, localUri });
+              setReviewedDraft(null);
+              setSplitDraft(null);
+              setScanFlowStep('review');
+            }}
+          />
+        ) : (
+          <ScanReceiptScreen
+            roomId={room.id}
+            repository={repository}
+            initialSelected={pendingReceipt}
+            onBack={() => {
+              setPendingReceipt(null);
+              setPendingExtraction(null);
+              setReviewedDraft(null);
+              setSplitDraft(null);
+              setScanFlowStep('closed');
+            }}
+            onSubmitReceipt={(asset) => {
+              setPendingReceipt(asset);
+              setScanFlowStep('processing');
+            }}
+            onExtractionComplete={(result, localUri) => {
+              setPendingExtraction({ result, localUri });
+              setReviewedDraft(null);
+              setSplitDraft(null);
+              setScanFlowStep('review');
+            }}
+          />
+        )}
+      </Modal>
+
       {/* All / Unpaid Expenses Modal */}
       <ModalSheet
         visible={allExpensesOpen}
@@ -582,9 +759,20 @@ export function ExpensesScreen() {
       {/* Add Expense & AI Receipt Review Modal */}
       <ModalSheet
         visible={createOpen}
-        title={entryMode === 'scan' ? 'Scan Receipt & Split' : 'Add Expense Manually'}
+        title={entryMode === 'scan' ? 'Confirm & Save Expense' : 'Add Expense Manually'}
         onClose={() => setCreateOpen(false)}
       >
+        {entryMode === 'scan' && reviewedDraft ? (
+          <SecondaryButton
+            label="Back to Split Expense"
+            icon="arrow-back-outline"
+            onPress={() => {
+              setCreateOpen(false);
+              setScanFlowStep('split');
+            }}
+            style={{ marginBottom: spacing.md }}
+          />
+        ) : null}
         {entryMode === 'scan' ? (
           <Card style={{ backgroundColor: colors.primarySoft, borderColor: '#C5DDE3' }}>
           <Text style={styles.sectionLabel}>1. Receipt Capture (AI Extraction)</Text>
@@ -919,10 +1107,38 @@ export function ExpensesScreen() {
       <ModalSheet
         visible={Boolean(selectedExpense)}
         title={selectedExpense?.title ?? 'Expense Detail'}
-        onClose={() => setSelectedExpense(null)}
+        onClose={() => {
+          setSelectedExpense(null);
+          setExpenseCreatedSuccess(false);
+        }}
       >
         {selectedExpense ? (
           <>
+            {expenseCreatedSuccess ? (
+              <View
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 8,
+                  backgroundColor: '#DCFCE7',
+                  borderRadius: 12,
+                  paddingHorizontal: 12,
+                  paddingVertical: 10,
+                  marginBottom: spacing.md,
+                }}
+              >
+                <Ionicons name="checkmark-circle" size={18} color="#15803D" />
+                <Text
+                  style={{
+                    fontSize: 13.5,
+                    fontWeight: '700',
+                    color: '#166534',
+                  }}
+                >
+                  Expense created successfully
+                </Text>
+              </View>
+            ) : null}
             <View style={styles.detailHero}>
               <Text style={styles.detailAmount}>
                 {formatMinorUnits(
