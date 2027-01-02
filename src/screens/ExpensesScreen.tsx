@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import {
   Alert,
   Image,
+  Modal,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -29,7 +30,12 @@ import {
 } from '../domain/splitEngine';
 import { strings } from '../lib/i18n';
 import type { DemoReceiptPreset } from '../services';
-import type { Expense, SplitMethod } from '../types/domain';
+import type {
+  Expense,
+  ReceiptExtractionResult,
+  SplitMethod,
+} from '../types/domain';
+import type { ReviewedReceiptDraft } from '../domain/receiptReview';
 import {
   Card,
   ChipSelector,
@@ -37,10 +43,26 @@ import {
   ModalSheet,
   PrimaryButton,
   SecondaryButton,
-  SectionTitle,
   StatusBadge,
   TextField,
 } from '../components/ui';
+import { SmartSplitHeader } from '../components/split/SmartSplitHeader';
+import { ReceiptScanCard } from '../components/split/ReceiptScanCard';
+import { RecentExpensesSection } from '../components/split/RecentExpensesSection';
+import { PaymentRemindersCard } from '../components/split/PaymentRemindersCard';
+import { ExpenseListItem } from '../components/split/ExpenseListItem';
+import { deriveExpensePaymentState } from '../components/split/PaymentStatusBadge';
+import {
+  ScanReceiptScreen,
+  type SelectedReceipt,
+} from './ScanReceiptScreen';
+import { ProcessingReceiptScreen } from './ProcessingReceiptScreen';
+import { ReviewReceiptScreen } from './ReviewReceiptScreen';
+import {
+  SplitExpenseScreen,
+  type SplitConfigDraft,
+} from './SplitExpenseScreen';
+import { ConfirmExpenseScreen } from './ConfirmExpenseScreen';
 import { colors, radii, spacing } from '../theme/tokens';
 
 interface EditableItem {
@@ -51,15 +73,36 @@ interface EditableItem {
   assignedUserIds: string[];
 }
 
-type ViewTab = 'expenses' | 'summary';
+type ExpenseFilter = 'all' | 'unpaid' | 'paid';
 
 export function ExpensesScreen() {
   const { snapshot, currentUserId, repository, mode, refresh } = useApp();
   const [refreshing, setRefreshing] = useState(false);
-  const [viewTab, setViewTab] = useState<ViewTab>('expenses');
+  const [sendingReminders, setSendingReminders] = useState(false);
+
+  // All Expenses / Unpaid Filter Modal State
+  const [allExpensesOpen, setAllExpensesOpen] = useState(false);
+  const [expenseFilter, setExpenseFilter] = useState<ExpenseFilter>('all');
+
+  // Scan Receipt Full-Screen Capture, AI Processing, Review, Split & Confirm Flow
+  const [scanFlowStep, setScanFlowStep] = useState<
+    'closed' | 'scan' | 'processing' | 'review' | 'split' | 'confirm'
+  >('closed');
+  const [pendingReceipt, setPendingReceipt] = useState<SelectedReceipt | null>(
+    null,
+  );
+  const [pendingExtraction, setPendingExtraction] = useState<{
+    result: ReceiptExtractionResult;
+    localUri: string;
+  } | null>(null);
+  const [reviewedDraft, setReviewedDraft] =
+    useState<ReviewedReceiptDraft | null>(null);
+  const [splitDraft, setSplitDraft] = useState<SplitConfigDraft | null>(null);
+  const [expenseCreatedSuccess, setExpenseCreatedSuccess] = useState(false);
 
   // Create / AI Scan Modal State
   const [createOpen, setCreateOpen] = useState(false);
+  const [entryMode, setEntryMode] = useState<'scan' | 'manual'>('scan');
   const [scanning, setScanning] = useState(false);
   const [saving, setSaving] = useState(false);
   const [receiptUri, setReceiptUri] = useState<string | null>(null);
@@ -93,46 +136,14 @@ export function ExpensesScreen() {
     [members],
   );
 
-  // P1: Currency-grouped expense summary & per-member spending analytics
-  const summaryByCurrency = useMemo(() => {
-    const map = new Map<
-      string,
-      {
-        currencyCode: string;
-        totalMinor: number;
-        paidMinor: number;
-        unpaidMinor: number;
-        count: number;
-        perMember: Map<string, { shareMinor: number; paidMinor: number }>;
-      }
-    >();
-    for (const exp of expenses) {
-      let bucket = map.get(exp.currencyCode);
-      if (!bucket) {
-        bucket = {
-          currencyCode: exp.currencyCode,
-          totalMinor: 0,
-          paidMinor: 0,
-          unpaidMinor: 0,
-          count: 0,
-          perMember: new Map(),
-        };
-        map.set(exp.currencyCode, bucket);
-      }
-      bucket.totalMinor += exp.totalMinor;
-      bucket.count += 1;
-      for (const p of exp.participants) {
-        if (p.paymentStatus === 'paid') bucket.paidMinor += p.shareMinor;
-        else bucket.unpaidMinor += p.shareMinor;
-
-        const mStats = bucket.perMember.get(p.userId) ?? { shareMinor: 0, paidMinor: 0 };
-        mStats.shareMinor += p.shareMinor;
-        if (p.paymentStatus === 'paid') mStats.paidMinor += p.shareMinor;
-        bucket.perMember.set(p.userId, mStats);
-      }
-    }
-    return [...map.values()];
-  }, [expenses]);
+  const filteredAllExpenses = useMemo(() => {
+    return expenses.filter((exp) => {
+      const state = deriveExpensePaymentState(exp);
+      if (expenseFilter === 'unpaid') return state.kind === 'unpaid';
+      if (expenseFilter === 'paid') return state.kind === 'all_paid';
+      return true;
+    });
+  }, [expenses, expenseFilter]);
 
   const resetForm = () => {
     setReceiptUri(null);
@@ -153,9 +164,68 @@ export function ExpensesScreen() {
     setPaidBy(currentUserId);
   };
 
-  const openNewExpense = () => {
+  const openScanFlow = () => {
     resetForm();
+    setPendingReceipt(null);
+    setPendingExtraction(null);
+    setReviewedDraft(null);
+    setSplitDraft(null);
+    setScanFlowStep('scan');
+  };
+
+  const openManualFlow = () => {
+    resetForm();
+    setEntryMode('manual');
     setCreateOpen(true);
+  };
+
+  const handleSendReminders = async () => {
+    setSendingReminders(true);
+    try {
+      const res = await repository.runOverdueReminderCheck(room.id);
+      await refresh();
+      Alert.alert(
+        'Payment Reminders Checked',
+        res.remindersSent > 0
+          ? `Sent ${res.remindersSent} reminder(s) to unpaid participants.`
+          : 'No new overdue reminders were needed right now (respects due dates, paid status, cooldown, and reminder caps).',
+      );
+    } catch (err) {
+      Alert.alert(
+        'Reminder error',
+        err instanceof Error ? err.message : 'Could not run reminders',
+      );
+    } finally {
+      setSendingReminders(false);
+    }
+  };
+
+  const applyReviewedDraft = (draft: ReviewedReceiptDraft) => {
+    setReceiptStoragePath(draft.storagePath);
+    setReceiptUri(draft.previewUrl ?? draft.localUri);
+    setExtractionWarnings(draft.warnings);
+    setNeedsReview(draft.needsReview);
+    setCurrencyCode(draft.currencyCode);
+    setMerchant(draft.merchant);
+    setTitle(draft.merchant);
+    setTransactionDate(draft.transactionDate);
+    setTotalInput(minorToInputString(draft.totalMinor, draft.currencyCode));
+    const defaultAssignees =
+      selectedParticipantIds.length > 0
+        ? selectedParticipantIds
+        : members.map((m) => m.userId);
+    setItems(
+      draft.items.map((item) => ({
+        id: item.id,
+        name: item.name,
+        quantity: String(item.quantity),
+        lineTotalInput: minorToInputString(
+          item.lineTotalMinor,
+          draft.currencyCode,
+        ),
+        assignedUserIds: [...defaultAssignees],
+      })),
+    );
   };
 
   const applyExtraction = (result: Awaited<ReturnType<typeof repository.scanReceipt>>) => {
@@ -468,6 +538,7 @@ export function ExpensesScreen() {
     <View style={styles.container}>
       <ScrollView
         contentContainerStyle={styles.content}
+        showsVerticalScrollIndicator={false}
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
@@ -479,205 +550,231 @@ export function ExpensesScreen() {
           />
         }
       >
-        <SectionTitle
-          title="Smart Split"
-          subtitle="ISO 4217 multi-currency expenses · P0 + P1 splits & analytics"
-          action={
-            <TouchableOpacity style={styles.addBtn} onPress={openNewExpense}>
-              <Ionicons name="add" size={18} color={colors.white} />
-              <Text style={styles.addBtnText}>Add</Text>
-            </TouchableOpacity>
-          }
-        />
+        <View style={styles.frame}>
+          {/* SECTION A — HEADER */}
+          <SmartSplitHeader
+            roomName={room.name}
+            memberCount={members.length}
+          />
 
+          {/* SECTION B — PRIMARY ACTION CARD */}
+          <ReceiptScanCard
+            onScanReceipt={openScanFlow}
+            onAddManual={openManualFlow}
+          />
+
+          {/* SECTION C — RECENT EXPENSES (Latest 3 real expenses) */}
+          <RecentExpensesSection
+            expenses={expenses}
+            members={members}
+            onPressExpense={(exp) => setSelectedExpense(exp)}
+            onViewAll={() => {
+              setExpenseFilter('all');
+              setAllExpensesOpen(true);
+            }}
+          />
+
+          {/* SECTION D — PAYMENT REMINDERS */}
+          <PaymentRemindersCard
+            expenses={expenses}
+            sendingReminders={sendingReminders}
+            onViewUnpaid={() => {
+              setExpenseFilter('unpaid');
+              setAllExpensesOpen(true);
+            }}
+            onSendReminders={handleSendReminders}
+          />
+        </View>
+      </ScrollView>
+
+      {/* Scan Receipt (Step 1), AI Processing (Step 2), Review (Step 3), Split & Confirm Flow */}
+      <Modal
+        visible={scanFlowStep !== 'closed'}
+        animationType="slide"
+        presentationStyle="fullScreen"
+        onRequestClose={() => {
+          if (scanFlowStep === 'confirm') {
+            setScanFlowStep('split');
+          } else if (scanFlowStep === 'split') {
+            setScanFlowStep('review');
+          } else if (scanFlowStep === 'processing' || scanFlowStep === 'review') {
+            setScanFlowStep('scan');
+          } else {
+            setPendingReceipt(null);
+            setPendingExtraction(null);
+            setReviewedDraft(null);
+            setSplitDraft(null);
+            setScanFlowStep('closed');
+          }
+        }}
+      >
+        {scanFlowStep === 'confirm' && reviewedDraft && splitDraft ? (
+          <ConfirmExpenseScreen
+            roomId={room.id}
+            draft={reviewedDraft}
+            split={splitDraft}
+            members={members}
+            currentUserId={currentUserId}
+            repository={repository}
+            onGoBackAndEdit={() => setScanFlowStep('split')}
+            onExpenseCreated={async (created) => {
+              setPendingReceipt(null);
+              setPendingExtraction(null);
+              setReviewedDraft(null);
+              setSplitDraft(null);
+              setScanFlowStep('closed');
+              setExpenseCreatedSuccess(true);
+              setSelectedExpense(created);
+              await refresh();
+            }}
+          />
+        ) : scanFlowStep === 'split' && reviewedDraft ? (
+          <SplitExpenseScreen
+            draft={reviewedDraft}
+            members={members}
+            currentUserId={currentUserId}
+            initialSplit={splitDraft}
+            onBack={(currentSplit) => {
+              setSplitDraft(currentSplit);
+              setScanFlowStep('review');
+            }}
+            onReviewSplit={(split) => {
+              setSplitDraft(split);
+              setScanFlowStep('confirm');
+            }}
+          />
+        ) : scanFlowStep === 'review' && pendingExtraction ? (
+          <ReviewReceiptScreen
+            extractionResult={pendingExtraction.result}
+            localUri={pendingExtraction.localUri}
+            defaultCurrency={room.defaultCurrency}
+            initialDraft={reviewedDraft}
+            onBack={() => setScanFlowStep('scan')}
+            onRescan={() => {
+              setPendingExtraction(null);
+              setReviewedDraft(null);
+              setSplitDraft(null);
+              setScanFlowStep('scan');
+            }}
+            onContinueToSplit={(draft) => {
+              setReviewedDraft(draft);
+              setScanFlowStep('split');
+            }}
+          />
+        ) : scanFlowStep === 'processing' && pendingReceipt ? (
+          <ProcessingReceiptScreen
+            roomId={room.id}
+            receipt={pendingReceipt}
+            repository={repository}
+            onBack={() => setScanFlowStep('scan')}
+            onExtractionComplete={(result, localUri) => {
+              setPendingExtraction({ result, localUri });
+              setReviewedDraft(null);
+              setSplitDraft(null);
+              setScanFlowStep('review');
+            }}
+          />
+        ) : (
+          <ScanReceiptScreen
+            roomId={room.id}
+            repository={repository}
+            initialSelected={pendingReceipt}
+            onBack={() => {
+              setPendingReceipt(null);
+              setPendingExtraction(null);
+              setReviewedDraft(null);
+              setSplitDraft(null);
+              setScanFlowStep('closed');
+            }}
+            onSubmitReceipt={(asset) => {
+              setPendingReceipt(asset);
+              setScanFlowStep('processing');
+            }}
+            onExtractionComplete={(result, localUri) => {
+              setPendingExtraction({ result, localUri });
+              setReviewedDraft(null);
+              setSplitDraft(null);
+              setScanFlowStep('review');
+            }}
+          />
+        )}
+      </Modal>
+
+      {/* All / Unpaid Expenses Modal */}
+      <ModalSheet
+        visible={allExpensesOpen}
+        title={
+          expenseFilter === 'unpaid' ? 'Unpaid Expenses' : 'All Shared Expenses'
+        }
+        onClose={() => setAllExpensesOpen(false)}
+      >
         <View style={{ marginBottom: spacing.md }}>
-          <ChipSelector<ViewTab>
+          <ChipSelector<ExpenseFilter>
             options={[
-              { value: 'expenses', label: `Expenses (${expenses.length})` },
-              { value: 'summary', label: 'Summary & Charts' },
+              { value: 'all', label: `All (${expenses.length})` },
+              {
+                value: 'unpaid',
+                label: `Unpaid (${expenses.filter((e) => deriveExpensePaymentState(e).kind === 'unpaid').length})`,
+              },
+              {
+                value: 'paid',
+                label: `All paid (${expenses.filter((e) => deriveExpensePaymentState(e).kind === 'all_paid').length})`,
+              },
             ]}
-            selected={viewTab}
-            onSelect={setViewTab}
+            selected={expenseFilter}
+            onSelect={setExpenseFilter}
           />
         </View>
 
-        {viewTab === 'summary' ? (
-          summaryByCurrency.length === 0 ? (
-            <Card>
-              <EmptyState
-                icon="bar-chart-outline"
-                title="No spending data yet"
-                message="Add shared expenses to see currency-safe totals and roommate breakdowns."
-              />
-            </Card>
-          ) : (
-            summaryByCurrency.map((bucket) => {
-              const collectedPct =
-                bucket.totalMinor > 0
-                  ? Math.round((bucket.paidMinor / bucket.totalMinor) * 100)
-                  : 0;
-              const memberRows = [...bucket.perMember.entries()].sort(
-                (a, b) => b[1].shareMinor - a[1].shareMinor,
-              );
-              const maxShare = Math.max(
-                1,
-                ...memberRows.map(([, stats]) => stats.shareMinor),
-              );
-
-              return (
-                <Card key={bucket.currencyCode}>
-                  <View style={styles.expTop}>
-                    <View>
-                      <Text style={styles.sectionLabel}>
-                        {bucket.currencyCode} Summary ({bucket.count}{' '}
-                        {bucket.count === 1 ? 'expense' : 'expenses'})
-                      </Text>
-                      <Text style={styles.summaryBigTotal}>
-                        {formatMinorUnits(bucket.totalMinor, bucket.currencyCode)}
-                      </Text>
-                    </View>
-                    <StatusBadge
-                      label={`${collectedPct}% paid`}
-                      tone={collectedPct === 100 ? 'success' : 'warning'}
-                    />
-                  </View>
-
-                  <View style={styles.progressTrack}>
-                    <View
-                      style={[
-                        styles.progressFill,
-                        { width: `${Math.min(100, collectedPct)}%` },
-                      ]}
-                    />
-                  </View>
-                  <View style={styles.summarySplitRow}>
-                    <Text style={styles.summaryPaidText}>
-                      Paid: {formatMinorUnits(bucket.paidMinor, bucket.currencyCode)}
-                    </Text>
-                    <Text style={styles.summaryUnpaidText}>
-                      Unpaid: {formatMinorUnits(bucket.unpaidMinor, bucket.currencyCode)}
-                    </Text>
-                  </View>
-
-                  <View style={styles.chartDivider} />
-                  <Text style={styles.fieldLabel}>Per-Roommate Share vs Paid</Text>
-                  {memberRows.map(([uid, stats]) => {
-                    const widthPct = Math.round((stats.shareMinor / maxShare) * 100);
-                    const paidWidthPct =
-                      stats.shareMinor > 0
-                        ? Math.round((stats.paidMinor / stats.shareMinor) * 100)
-                        : 0;
-                    return (
-                      <View key={uid} style={styles.barItem}>
-                        <View style={styles.barLabelRow}>
-                          <Text style={styles.barName}>
-                            {memberMap.get(uid)?.profile.displayName ?? uid}
-                          </Text>
-                          <Text style={styles.barValue}>
-                            {formatMinorUnits(stats.paidMinor, bucket.currencyCode)} /{' '}
-                            {formatMinorUnits(stats.shareMinor, bucket.currencyCode)}
-                          </Text>
-                        </View>
-                        <View style={styles.barOuter}>
-                          <View style={[styles.barShare, { width: `${widthPct}%` }]}>
-                            <View
-                              style={[styles.barPaid, { width: `${paidWidthPct}%` }]}
-                            />
-                          </View>
-                        </View>
-                      </View>
-                    );
-                  })}
-                </Card>
-              );
-            })
-          )
+        {filteredAllExpenses.length === 0 ? (
+          <EmptyState
+            icon="checkmark-circle-outline"
+            title={
+              expenseFilter === 'unpaid'
+                ? 'Everyone is up to date!'
+                : 'No expenses in this filter'
+            }
+            message={
+              expenseFilter === 'unpaid'
+                ? 'All shared expenses have been marked as paid.'
+                : 'Scan a receipt or add an expense to get started.'
+            }
+          />
         ) : (
-          <>
-            <View style={styles.noteBanner}>
-              <Ionicons name="information-circle-outline" size={16} color={colors.info} />
-              <Text style={styles.noteText}>{strings.paymentSelfReportNote}</Text>
-            </View>
-
-            {expenses.length === 0 ? (
-              <Card>
-                <EmptyState
-                  icon="receipt-outline"
-                  title="No shared expenses yet"
-                  message="Scan a receipt with AI or add an expense manually to split fairly."
-                />
-              </Card>
-            ) : (
-              expenses.map((expense) => {
-                const paidCount = expense.participants.filter(
-                  (p) => p.paymentStatus === 'paid',
-                ).length;
-                const totalCount = expense.participants.length;
-                const myPart = expense.participants.find(
-                  (p) => p.userId === currentUserId,
-                );
-                const isOverdue =
-                  Date.parse(expense.dueAt) < Date.now() && paidCount < totalCount;
-
-                return (
-                  <TouchableOpacity
-                    key={expense.id}
-                    activeOpacity={0.85}
-                    onPress={() => setSelectedExpense(expense)}
-                  >
-                    <Card>
-                      <View style={styles.expTop}>
-                        <View style={{ flex: 1, paddingRight: spacing.sm }}>
-                          <Text style={styles.expTitle}>{expense.title}</Text>
-                          <Text style={styles.expMeta}>
-                            Paid by{' '}
-                            {memberMap.get(expense.paidBy)?.profile.displayName ??
-                              'Member'}{' '}
-                            · {expense.splitMethod.replace('_', ' ').toUpperCase()}
-                          </Text>
-                        </View>
-                        <View style={{ alignItems: 'flex-end' }}>
-                          <Text style={styles.expTotal}>
-                            {formatMinorUnits(expense.totalMinor, expense.currencyCode)}
-                          </Text>
-                          <Text style={styles.expCurr}>{expense.currencyCode}</Text>
-                        </View>
-                      </View>
-
-                      <View style={styles.expBadges}>
-                        <StatusBadge
-                          label={`${paidCount}/${totalCount} paid`}
-                          tone={paidCount === totalCount ? 'success' : 'warning'}
-                        />
-                        {isOverdue ? <StatusBadge label="Overdue" tone="danger" /> : null}
-                        {expense.receiptPreviewUrl ? (
-                          <StatusBadge label="Receipt" tone="info" />
-                        ) : null}
-                        {myPart ? (
-                          <StatusBadge
-                            label={`You: ${formatMinorUnits(myPart.shareMinor, expense.currencyCode)} (${myPart.paymentStatus})`}
-                            tone={myPart.paymentStatus === 'paid' ? 'success' : 'danger'}
-                          />
-                        ) : (
-                          <StatusBadge label="Not included" tone="neutral" />
-                        )}
-                      </View>
-                    </Card>
-                  </TouchableOpacity>
-                );
-              })
-            )}
-          </>
+          filteredAllExpenses.map((exp, idx) => (
+            <ExpenseListItem
+              key={exp.id}
+              expense={exp}
+              payerName={memberMap.get(exp.paidBy)?.profile.displayName ?? 'Roommate'}
+              onPress={() => {
+                setAllExpensesOpen(false);
+                setSelectedExpense(exp);
+              }}
+              showDivider={idx < filteredAllExpenses.length - 1}
+            />
+          ))
         )}
-      </ScrollView>
+      </ModalSheet>
 
       {/* Add Expense & AI Receipt Review Modal */}
       <ModalSheet
         visible={createOpen}
-        title="Scan Receipt & Split"
+        title={entryMode === 'scan' ? 'Confirm & Save Expense' : 'Add Expense Manually'}
         onClose={() => setCreateOpen(false)}
       >
-        <Card style={{ backgroundColor: colors.primarySoft, borderColor: '#C5DDE3' }}>
+        {entryMode === 'scan' && reviewedDraft ? (
+          <SecondaryButton
+            label="Back to Split Expense"
+            icon="arrow-back-outline"
+            onPress={() => {
+              setCreateOpen(false);
+              setScanFlowStep('split');
+            }}
+            style={{ marginBottom: spacing.md }}
+          />
+        ) : null}
+        {entryMode === 'scan' ? (
+          <Card style={{ backgroundColor: colors.primarySoft, borderColor: '#C5DDE3' }}>
           <Text style={styles.sectionLabel}>1. Receipt Capture (AI Extraction)</Text>
           <Text style={styles.subHint}>
             AI extracts structured JSON; you must always review and edit before saving.
@@ -735,7 +832,8 @@ export function ExpensesScreen() {
               resizeMode="cover"
             />
           ) : null}
-        </Card>
+          </Card>
+        ) : null}
 
         {extractionWarnings.length > 0 ? (
           <View style={styles.warningCard}>
@@ -1009,10 +1107,38 @@ export function ExpensesScreen() {
       <ModalSheet
         visible={Boolean(selectedExpense)}
         title={selectedExpense?.title ?? 'Expense Detail'}
-        onClose={() => setSelectedExpense(null)}
+        onClose={() => {
+          setSelectedExpense(null);
+          setExpenseCreatedSuccess(false);
+        }}
       >
         {selectedExpense ? (
           <>
+            {expenseCreatedSuccess ? (
+              <View
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 8,
+                  backgroundColor: '#DCFCE7',
+                  borderRadius: 12,
+                  paddingHorizontal: 12,
+                  paddingVertical: 10,
+                  marginBottom: spacing.md,
+                }}
+              >
+                <Ionicons name="checkmark-circle" size={18} color="#15803D" />
+                <Text
+                  style={{
+                    fontSize: 13.5,
+                    fontWeight: '700',
+                    color: '#166534',
+                  }}
+                >
+                  Expense created successfully
+                </Text>
+              </View>
+            ) : null}
             <View style={styles.detailHero}>
               <Text style={styles.detailAmount}>
                 {formatMinorUnits(
@@ -1172,8 +1298,9 @@ export function ExpensesScreen() {
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: colors.canvas },
-  content: { padding: spacing.lg, paddingBottom: 32 },
+  container: { flex: 1, backgroundColor: '#F3F6FA' },
+  content: { padding: 16, paddingBottom: 32, alignItems: 'center' },
+  frame: { width: '100%', maxWidth: 720 },
   addBtn: {
     flexDirection: 'row',
     alignItems: 'center',

@@ -25,6 +25,11 @@ import {
 } from '../domain/choreRules';
 import { formatMinorUnits } from '../domain/currency';
 import { evaluateReceiptExtraction } from '../domain/receiptSchema';
+
+const inFlightReceiptScans = new Map<
+  string,
+  Promise<ReturnType<typeof evaluateReceiptExtraction>>
+>();
 import {
   selectChoresDueSoon,
   selectParticipantsForPaymentReminder,
@@ -999,73 +1004,118 @@ export const firebaseRepository: RoommateRepository = {
   },
 
   async scanReceipt(input: ScanReceiptInput) {
-    let storagePath: string | null = null;
-    let previewUrl: string | null = input.photoUri ?? null;
-
-    if (input.photoUri) {
-      const uploaded = await uploadRoomImageWithFallback(
-        input.roomId,
-        'receipts',
-        input.photoUri,
-      );
-      storagePath = uploaded.storagePath;
-      previewUrl = uploaded.previewUrl;
+    const dedupeKey = `${input.roomId}:${input.photoUri ?? 'manual'}`;
+    const existing = inFlightReceiptScans.get(dedupeKey);
+    if (existing) {
+      return existing;
     }
 
-    // If an external Gemini receipt endpoint is configured, invoke it securely
-    if (appConfig.receiptApiUrl && input.photoUri) {
-      const token = await getFirebaseAuth().currentUser?.getIdToken();
-      const response = await fetch(appConfig.receiptApiUrl, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-        body: JSON.stringify({
-          roomId: input.roomId,
-          storagePath,
-          mimeType: input.mimeType ?? 'image/jpeg',
-        }),
-      });
-      if (!response.ok) {
-        throw new Error(`Receipt extraction API returned HTTP ${response.status}`);
+    const promise = (async () => {
+      let storagePath: string | null = null;
+      let previewUrl: string | null = input.photoUri ?? null;
+
+      if (input.photoUri) {
+        const uploaded = await uploadRoomImageWithFallback(
+          input.roomId,
+          'receipts',
+          input.photoUri,
+        );
+        storagePath = uploaded.storagePath;
+        previewUrl = uploaded.previewUrl;
       }
-      const raw = await response.json();
-      return evaluateReceiptExtraction(raw?.extraction ?? raw, {
-        storagePath,
-        previewUrl,
-      });
-    }
 
-    // Priority 2: Direct Gemini Interactions API when EXPO_PUBLIC_GEMINI_API_KEY is set in local `.env`
-    if (appConfig.geminiApiKey && input.photoUri) {
-      return extractReceiptWithGemini({
-        photoUri: input.photoUri,
-        mimeType: input.mimeType,
-        apiKey: appConfig.geminiApiKey,
-        model: appConfig.geminiModel,
-        storagePath,
-        previewUrl,
-      });
-    }
+      // Priority 1: Backend Cloud Functions proxy endpoint (preferred for production)
+      if (appConfig.receiptApiUrl && input.photoUri) {
+        const token = await getFirebaseAuth().currentUser?.getIdToken();
+        if (!token) {
+          throw new Error('Authentication required to scan receipts.');
+        }
 
-    // Priority 3: Safe human-in-the-loop fallback when no Gemini endpoint or local key is set
-    return evaluateReceiptExtraction(
-      {
-        merchant: null,
-        transaction_date: new Date().toISOString().slice(0, 10),
-        currency_code: null,
-        subtotal_minor: null,
-        tax_minor: null,
-        discount_minor: null,
-        total_minor: null,
-        items: [],
-        uncertainty_notes: [
-          'Receipt photo attached. Set EXPO_PUBLIC_GEMINI_API_KEY (local .env) or EXPO_PUBLIC_RECEIPT_API_URL to enable live Gemini OCR, or enter the fields below manually.',
-        ],
-      },
-      { storagePath, previewUrl },
-    );
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 25_000);
+
+        let response: Response;
+        try {
+          response = await fetch(appConfig.receiptApiUrl, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify({
+              roomId: input.roomId,
+              storagePath,
+              mimeType: input.mimeType ?? 'image/jpeg',
+            }),
+            signal: controller.signal,
+          });
+        } catch (err) {
+          if (err instanceof Error && err.name === 'AbortError') {
+            throw new Error('Receipt analysis timed out. Please try again.');
+          }
+          throw new Error('Network error while reading receipt. Please try again.');
+        } finally {
+          clearTimeout(timer);
+        }
+
+        if (!response.ok) {
+          let friendly = `Could not read this receipt (HTTP ${response.status}).`;
+          try {
+            const errBody = (await response.json()) as { error?: string };
+            if (typeof errBody?.error === 'string' && errBody.error.trim()) {
+              friendly = errBody.error.trim();
+            }
+          } catch {
+            // Keep generic friendly message
+          }
+          throw new Error(friendly);
+        }
+
+        const raw = await response.json();
+        return evaluateReceiptExtraction(raw?.extraction ?? raw, {
+          storagePath,
+          previewUrl,
+        });
+      }
+
+      // Priority 2: Direct Gemini Interactions API when EXPO_PUBLIC_GEMINI_API_KEY is set in local `.env`
+      // (lets receipt OCR work immediately on Spark Free tier without deploying Blaze Cloud Functions)
+      if (appConfig.geminiApiKey && input.photoUri) {
+        return extractReceiptWithGemini({
+          photoUri: input.photoUri,
+          mimeType: input.mimeType,
+          apiKey: appConfig.geminiApiKey,
+          model: appConfig.geminiModel,
+          storagePath,
+          previewUrl,
+        });
+      }
+
+      // Priority 3: Safe human-in-the-loop fallback when no Gemini endpoint or local key is set
+      return evaluateReceiptExtraction(
+        {
+          merchant: null,
+          transaction_date: new Date().toISOString().slice(0, 10),
+          currency_code: null,
+          subtotal_minor: null,
+          tax_minor: null,
+          discount_minor: null,
+          total_minor: null,
+          items: [],
+          uncertainty_notes: [
+            'Receipt photo attached. Set EXPO_PUBLIC_RECEIPT_API_URL or EXPO_PUBLIC_GEMINI_API_KEY (local .env) to enable live Gemini OCR, or enter the fields below manually.',
+          ],
+        },
+        { storagePath, previewUrl },
+      );
+    })();
+
+    inFlightReceiptScans.set(dedupeKey, promise);
+    try {
+      return await promise;
+    } finally {
+      inFlightReceiptScans.delete(dedupeKey);
+    }
   },
 
   async createExpense(input: CreateExpenseInput, actorId: string): Promise<Expense> {
@@ -1074,6 +1124,28 @@ export const firebaseRepository: RoommateRepository = {
       input.totalMinor,
       input.allocations,
     );
+
+    const roomSnap = await getDoc(doc(db, 'rooms', input.roomId));
+    if (!roomSnap.exists()) {
+      throw new Error('Room not found');
+    }
+    const roomMemberIds: string[] = Array.isArray(roomSnap.data()?.memberIds)
+      ? roomSnap.data()!.memberIds
+      : [];
+    if (roomMemberIds.length > 0) {
+      if (!roomMemberIds.includes(actorId)) {
+        throw new Error('Only room members can create expenses in this room');
+      }
+      if (!roomMemberIds.includes(input.paidBy)) {
+        throw new Error('Payer must be a member of this room');
+      }
+      for (const share of validatedShares) {
+        if (!roomMemberIds.includes(share.userId)) {
+          throw new Error('All split participants must be members of this room');
+        }
+      }
+    }
+
     const now = new Date().toISOString();
     const expenseId = makeId('exp');
 
