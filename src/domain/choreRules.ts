@@ -2,7 +2,65 @@ import type {
   Chore,
   ChoreAssignment,
   ChoreAssignmentStatus,
+  ChoreCaptureSession,
 } from '../types/domain';
+
+export const CAPTURE_SESSION_TTL_MS = 10 * 60 * 1000; // 10 minutes
+
+export function createCameraCaptureSession(
+  assignmentId: string,
+  actorId: string,
+  photoUri: string,
+  nowMs: number = Date.now(),
+): ChoreCaptureSession {
+  const trimmedUri = photoUri.trim();
+  if (!trimmedUri) {
+    throw new Error('Captured photo URI is empty.');
+  }
+  return {
+    sessionId: `cap-${nowMs.toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
+    assignmentId,
+    actorId,
+    photoUri: trimmedUri,
+    capturedAt: new Date(nowMs).toISOString(),
+    expiresAt: new Date(nowMs + CAPTURE_SESSION_TTL_MS).toISOString(),
+    source: 'live_camera',
+  };
+}
+
+export function validateCameraCaptureSession(
+  session: ChoreCaptureSession | null | undefined,
+  assignmentId: string,
+  actorId: string,
+  nowMs: number = Date.now(),
+): ChoreCompletionCheck {
+  if (!session || session.source !== 'live_camera') {
+    return {
+      ok: false,
+      reason: 'Only photos captured with your device camera can be submitted as completion evidence.',
+    };
+  }
+  if (!session.sessionId || !session.photoUri.trim()) {
+    return {
+      ok: false,
+      reason: 'Camera capture session is missing a valid photo.',
+    };
+  }
+  if (session.assignmentId !== assignmentId || session.actorId !== actorId) {
+    return {
+      ok: false,
+      reason: 'Camera capture session does not match this chore assignment.',
+    };
+  }
+  const expiresMs = Date.parse(session.expiresAt);
+  if (!Number.isFinite(expiresMs) || nowMs > expiresMs) {
+    return {
+      ok: false,
+      reason: 'Camera capture session expired. Please take a fresh photo.',
+    };
+  }
+  return { ok: true };
+}
 
 export type ChoreCompletionCheck =
   | { ok: true }
@@ -42,6 +100,24 @@ export function canCompleteChore(
   }
 
   return { ok: true };
+}
+
+export function canSubmitCameraEvidence(
+  assignment: Pick<ChoreAssignment, 'id' | 'assigneeId' | 'status'>,
+  actorUserId: string,
+  session: ChoreCaptureSession | null | undefined,
+  nowMs: number = Date.now(),
+): ChoreCompletionCheck {
+  const sessionCheck = validateCameraCaptureSession(
+    session,
+    assignment.id,
+    actorUserId,
+    nowMs,
+  );
+  if (!sessionCheck.ok) {
+    return sessionCheck;
+  }
+  return canCompleteChore(assignment, actorUserId, true);
 }
 
 /**

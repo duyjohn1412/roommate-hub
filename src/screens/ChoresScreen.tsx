@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   Alert,
   Image,
@@ -10,16 +10,16 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import * as ImagePicker from 'expo-image-picker';
 import { Ionicons } from '@expo/vector-icons';
 import { useApp } from '../context/AppContext';
 import { pickNextRotationAssignee } from '../domain/choreRules';
 import { strings } from '../lib/i18n';
-import { DEMO_SAMPLE_CHORE_PHOTO } from '../services';
+import { CameraEvidenceContent } from '../components/chores/CameraEvidenceModal';
 import type {
   AssignmentMode,
   ChoreAssignment,
   ChoreAssignmentStatus,
+  ChoreCaptureSession,
 } from '../types/domain';
 import {
   AvatarCircle,
@@ -62,11 +62,12 @@ export function ChoresScreen() {
   const [instructions, setInstructions] = useState('');
   const [busy, setBusy] = useState(false);
 
-  // Chore Detail & Photo Completion State
+  // Chore Detail & Camera-Only Photo Completion State
   const [selected, setSelected] = useState<ChoreAssignment | null>(null);
-  const [photoUri, setPhotoUri] = useState<string | null>(null);
+  const [cameraModalOpen, setCameraModalOpen] = useState(false);
   const [simulateFailure, setSimulateFailure] = useState(false);
   const [completionError, setCompletionError] = useState<string | null>(null);
+  const submitLockRef = useRef(false);
 
   if (!snapshot || !currentUserId) return null;
 
@@ -145,55 +146,24 @@ export function ChoresScreen() {
     }
   };
 
-  const pickPhoto = async (source: 'camera' | 'library') => {
+  const handleSubmitCameraCapture = async (
+    captureSession: ChoreCaptureSession,
+  ) => {
+    if (!selected || submitLockRef.current) return;
     setCompletionError(null);
-    const permission =
-      source === 'camera'
-        ? await ImagePicker.requestCameraPermissionsAsync()
-        : await ImagePicker.requestMediaLibraryPermissionsAsync();
-
-    if (!permission.granted) {
-      Alert.alert(
-        'Permission required',
-        `Please allow ${source === 'camera' ? 'camera' : 'photo library'} access to upload completion evidence.`,
-      );
-      return;
-    }
-
-    const result =
-      source === 'camera'
-        ? await ImagePicker.launchCameraAsync({ quality: 0.7, allowsEditing: false })
-        : await ImagePicker.launchImageLibraryAsync({
-            mediaTypes: ['images'],
-            quality: 0.7,
-          });
-
-    if (!result.canceled && result.assets[0]?.uri) {
-      setPhotoUri(result.assets[0].uri);
-    }
-  };
-
-  const handleCompleteWithPhoto = async () => {
-    if (!selected) return;
-    setCompletionError(null);
-    if (!photoUri) {
-      setCompletionError(
-        'A completion photo is required. Upload or capture a photo before marking Completed.',
-      );
-      return;
-    }
+    submitLockRef.current = true;
     setBusy(true);
     try {
       const result = await repository.completeChoreWithPhoto({
         assignmentId: selected.id,
         roomId: room.id,
         actorId: currentUserId,
-        photoUri,
+        captureSession,
         simulateUploadFailure: simulateFailure,
       });
       await refresh();
       setSelected(result.completed);
-      setPhotoUri(null);
+      setCameraModalOpen(false);
       setSimulateFailure(false);
 
       const nextNote = result.nextAssignment
@@ -202,13 +172,14 @@ export function ChoresScreen() {
 
       Alert.alert(
         'Chore Completed',
-        `Completion photo uploaded. The task automatically transitioned to Completed — no roommate approval needed.${nextNote}`,
+        `Camera photo uploaded. The task automatically transitioned to Completed — no roommate approval needed.${nextNote}`,
       );
     } catch (err) {
-      // Keeps chore incomplete and allows retry (v2.0 Section 4.3)
+      // Keeps chore Pending/incomplete and allows retry inside preview
       setCompletionError(err instanceof Error ? err.message : 'Upload failed');
     } finally {
       setBusy(false);
+      submitLockRef.current = false;
     }
   };
 
@@ -249,7 +220,6 @@ export function ChoresScreen() {
       >
         <SectionTitle
           title="Smart Chores"
-          subtitle="Photo upload marks tasks Completed automatically — no approval bottleneck"
           action={
             <TouchableOpacity style={styles.addBtn} onPress={openCreateModal}>
               <Ionicons name="add" size={18} color={colors.white} />
@@ -298,7 +268,7 @@ export function ChoresScreen() {
                 activeOpacity={0.85}
                 onPress={() => {
                   setSelected(assignment);
-                  setPhotoUri(null);
+                  setCameraModalOpen(false);
                   setCompletionError(null);
                   setSimulateFailure(false);
                 }}
@@ -454,13 +424,36 @@ export function ChoresScreen() {
         />
       </ModalSheet>
 
-      {/* Chore Detail & Photo Completion Modal */}
+      {/* Chore Detail & Camera-Only Photo Completion Modal (single Modal for iOS compatibility) */}
       <ModalSheet
         visible={Boolean(selected)}
-        title={selected?.chore?.title ?? 'Chore Detail'}
-        onClose={() => setSelected(null)}
+        title={
+          cameraModalOpen
+            ? 'Camera Evidence'
+            : (selected?.chore?.title ?? 'Chore Detail')
+        }
+        onClose={() => {
+          if (busy) return;
+          setCameraModalOpen(false);
+          setSelected(null);
+        }}
       >
-        {selected ? (
+        {selected && cameraModalOpen ? (
+          <CameraEvidenceContent
+            assignmentId={selected.id}
+            actorId={currentUserId}
+            choreTitle={selected.chore?.title ?? 'Chore'}
+            submitting={busy}
+            submitError={completionError}
+            onCancel={() => {
+              if (!busy) {
+                setCameraModalOpen(false);
+                setCompletionError(null);
+              }
+            }}
+            onSubmitCapture={handleSubmitCameraCapture}
+          />
+        ) : selected ? (
           <>
             <View style={styles.detailBadges}>
               <StatusBadge
@@ -529,10 +522,10 @@ export function ChoresScreen() {
               </Card>
             ) : selected.assigneeId === currentUserId ? (
               <Card>
-                <Text style={styles.label}>Complete with Photo Evidence</Text>
+                <Text style={styles.label}>Camera-Only Completion Evidence</Text>
                 <Text style={styles.evidenceDisclaimer}>
-                  Upload a completion photo to automatically mark this chore Completed.
-                  No roommate approval is required.
+                  Only photos captured with your camera can be submitted as
+                  completion evidence. No roommate approval is required.
                 </Text>
 
                 {selected.status === 'assigned' ? (
@@ -541,44 +534,6 @@ export function ChoresScreen() {
                     icon="play-outline"
                     onPress={() => handleStartChore(selected)}
                     style={{ marginVertical: spacing.sm }}
-                  />
-                ) : null}
-
-                <View style={styles.photoBtnRow}>
-                  <SecondaryButton
-                    label="Camera"
-                    icon="camera-outline"
-                    onPress={() => pickPhoto('camera')}
-                    style={{ flex: 1 }}
-                  />
-                  <SecondaryButton
-                    label="Library"
-                    icon="images-outline"
-                    onPress={() => pickPhoto('library')}
-                    style={{ flex: 1 }}
-                  />
-                </View>
-
-                {mode === 'demo' ? (
-                  <TouchableOpacity
-                    style={styles.samplePhotoBtn}
-                    onPress={() => {
-                      setPhotoUri(DEMO_SAMPLE_CHORE_PHOTO);
-                      setCompletionError(null);
-                    }}
-                  >
-                    <Ionicons name="sparkles-outline" size={16} color={colors.primary} />
-                    <Text style={styles.samplePhotoText}>
-                      Use Sample Clean-Kitchen Photo (Demo)
-                    </Text>
-                  </TouchableOpacity>
-                ) : null}
-
-                {photoUri ? (
-                  <Image
-                    source={{ uri: photoUri }}
-                    style={[styles.evidenceImage, { marginTop: spacing.sm }]}
-                    resizeMode="cover"
                   />
                 ) : null}
 
@@ -600,9 +555,12 @@ export function ChoresScreen() {
                 ) : null}
 
                 <PrimaryButton
-                  label="Upload Photo & Complete Chore"
-                  icon="cloud-upload-outline"
-                  onPress={handleCompleteWithPhoto}
+                  label="Take Completion Photo"
+                  icon="camera-outline"
+                  onPress={() => {
+                    setCompletionError(null);
+                    setCameraModalOpen(true);
+                  }}
                   loading={busy}
                   style={{ marginTop: spacing.sm }}
                 />

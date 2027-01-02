@@ -19,7 +19,7 @@ import { getFirebaseAuth, getFirebaseStorage, getFirestoreDb } from '../lib/fire
 import { appConfig } from '../lib/config';
 import {
   buildNextChoreCycle,
-  canCompleteChore,
+  canSubmitCameraEvidence,
   deriveChoreStatus,
 } from '../domain/choreRules';
 import { formatMinorUnits } from '../domain/currency';
@@ -845,17 +845,21 @@ export const firebaseRepository: RoommateRepository = {
     if (!assignSnap.exists()) throw new Error('Chore assignment not found');
 
     const assignData = assignSnap.data();
-    const check = canCompleteChore(
-      { assigneeId: String(assignData.assigneeId), status: assignData.status },
+    const check = canSubmitCameraEvidence(
+      {
+        id: input.assignmentId,
+        assigneeId: String(assignData.assigneeId),
+        status: assignData.status,
+      },
       input.actorId,
-      Boolean(input.photoUri && input.photoUri.trim().length > 0),
+      input.captureSession,
     );
     if (!check.ok) throw new Error(check.reason);
 
     const uploaded = await uploadRoomImageWithFallback(
       roomId,
       'chore-evidence',
-      input.photoUri,
+      input.captureSession.photoUri,
     );
 
     const now = new Date().toISOString();

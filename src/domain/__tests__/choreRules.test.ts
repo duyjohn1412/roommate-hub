@@ -1,10 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import {
+  CAPTURE_SESSION_TTL_MS,
   buildNextChoreCycle,
   canCompleteChore,
+  canSubmitCameraEvidence,
   computeNextDueAt,
+  createCameraCaptureSession,
   deriveChoreStatus,
   pickNextRotationAssignee,
+  validateCameraCaptureSession,
 } from '../choreRules';
 
 describe('choreRules', () => {
@@ -125,5 +129,58 @@ describe('choreRules', () => {
       assigneeId: 'mia',
       dueAt: '2027-01-02T12:00:00.000Z',
     });
+  });
+
+  it('enforces camera-only capture sessions and rejects non-camera, expired, or mismatched submissions', () => {
+    const now = Date.parse('2027-01-02T01:00:00.000Z');
+    const session = createCameraCaptureSession('assign-1', 'kenji', 'file:///camera/capture.jpg', now);
+    expect(session.source).toBe('live_camera');
+
+    expect(
+      validateCameraCaptureSession(session, 'assign-1', 'kenji', now + 5000),
+    ).toEqual({ ok: true });
+
+    // Rejects non-camera / gallery sources
+    const forged = { ...session, source: 'gallery' as unknown as 'live_camera' };
+    expect(
+      validateCameraCaptureSession(forged, 'assign-1', 'kenji', now).ok,
+    ).toBe(false);
+
+    // Rejects mismatched assignment or actor
+    expect(
+      validateCameraCaptureSession(session, 'assign-other', 'kenji', now).ok,
+    ).toBe(false);
+    expect(
+      validateCameraCaptureSession(session, 'assign-1', 'alex', now).ok,
+    ).toBe(false);
+
+    // Rejects expired capture sessions
+    expect(
+      validateCameraCaptureSession(
+        session,
+        'assign-1',
+        'kenji',
+        now + CAPTURE_SESSION_TTL_MS + 1000,
+      ).ok,
+    ).toBe(false);
+
+    // Combines capture session check + assignee/completion check
+    expect(
+      canSubmitCameraEvidence(
+        { id: 'assign-1', assigneeId: 'kenji', status: 'assigned' },
+        'kenji',
+        session,
+        now,
+      ),
+    ).toEqual({ ok: true });
+
+    expect(
+      canSubmitCameraEvidence(
+        { id: 'assign-1', assigneeId: 'kenji', status: 'assigned' },
+        'alex',
+        session,
+        now,
+      ).ok,
+    ).toBe(false);
   });
 });

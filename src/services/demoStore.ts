@@ -1,7 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   buildNextChoreCycle,
-  canCompleteChore,
+  canSubmitCameraEvidence,
   deriveChoreStatus,
 } from '../domain/choreRules';
 import { formatMinorUnits } from '../domain/currency';
@@ -1006,10 +1006,10 @@ export const demoRepository: RoommateRepository = {
       );
     }
 
-    const check = canCompleteChore(
+    const check = canSubmitCameraEvidence(
       assignment,
       input.actorId,
-      Boolean(input.photoUri && input.photoUri.trim().length > 0),
+      input.captureSession,
     );
     if (!check.ok) {
       throw new Error(check.reason);
@@ -1021,7 +1021,7 @@ export const demoRepository: RoommateRepository = {
       assignmentId: assignment.id,
       uploadedBy: input.actorId,
       storagePath: `${assignment.roomId}/${assignment.id}/${Date.now()}.jpg`,
-      previewUrl: input.photoUri,
+      previewUrl: input.captureSession.photoUri,
       uploadedAt: now,
     };
     assignment.evidence = [...(assignment.evidence ?? []), evidenceRecord];

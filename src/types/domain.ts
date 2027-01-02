@@ -104,6 +104,16 @@ export interface ChoreEvidence {
   uploadedAt: string;
 }
 
+export interface ChoreCaptureSession {
+  sessionId: string;
+  assignmentId: string;
+  actorId: string;
+  photoUri: string;
+  capturedAt: string;
+  expiresAt: string;
+  source: 'live_camera';
+}
+
 export interface ChoreAssignment {
   id: string;
   choreId: string;

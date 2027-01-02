@@ -1,6 +1,7 @@
 import type {
   AssignmentMode,
   ChoreAssignment,
+  ChoreCaptureSession,
   Expense,
   ExpenseParticipant,
   PaymentAction,
@@ -140,7 +141,7 @@ export interface RoommateRepository {
     assignmentId: string;
     roomId?: string;
     actorId: string;
-    photoUri: string;
+    captureSession: ChoreCaptureSession;
     simulateUploadFailure?: boolean;
   }): Promise<CompleteChoreResult>;
   scanReceipt(input: ScanReceiptInput): Promise<ReceiptExtractionResult>;
