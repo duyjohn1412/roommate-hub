@@ -12,30 +12,33 @@ A global-first mobile shared-living platform for university and college students
 
 ## Core Modules & Completed Features (P0 + P1)
 
-### 1. Room Hub
-- Create or join a room via invite code, configured with a default **ISO 4217 currency** and **timezone**.
+### 1. Room Hub & Auth
+- **Email/Password, Google Sign-In & Forgot Password:** Live Firebase Authentication (`roommate-hub-cosmo-2027`) with dedicated Sign Up, Web/Mobile **Google Sign-In**, and **Forgot Password** (`sendPasswordResetEmail`).
+- Create or join a room via invite code or QR code, configured with a default **ISO 4217 currency** and **timezone**.
 - Edit room details (`name`, `description`, `defaultCurrency`, `timezone`), shared house rules, reminder policies, and **Leave Room** support.
 - View live room members, roles (`owner` / `member`), personal room status indicators (`Available`, `Studying`, `Sleeping`, `Away`, `Do Not Disturb`), home KPI summary, and recent activity.
+- **Multi-Language UI (`EN / VI / DE / JA`):** Switch between English, Vietnamese, German, and Japanese instantly with persistence in `AsyncStorage`.
 
 ### 2. Smart Chores
-- Create and assign tasks (`manual`, `rotation`, or `recurring`) with due dates, optional checklists, and completion instructions.
+- Create, **edit, and delete** tasks (`manual`, `rotation`, or `recurring`) with due dates, optional checklists, and completion instructions (edit/delete restricted by Firestore Rules to the room owner or chore creator).
 - Clear state model: `Assigned` → `In Progress` → `Completed` / `Overdue`.
-- **Photo-based completion (no approval required):** The assignee uploads a completion photo; once uploaded, the chore automatically transitions to `Completed` and stores `evidence[]`.
+- **Camera-only photo completion (no approval required):** The assignee captures a live camera photo; it is compressed cross-device (`expo-image-manipulator`) and uploaded automatically so the chore transitions to `Completed` with `evidence[]`.
 - **P1 Auto-Rotation & Recurring Cycles:** Completing a `rotation` or `recurring` chore automatically schedules the next assignment cycle with the next roommate and computed due date.
 
-### 3. Smart Split
-- **AI Receipt Capture & Mandatory Review:** Capture/select a receipt photo (or test with 3 built-in demo presets: *Clean USD*, *Blurry / Uncertain*, *JPY 0 decimals*). Extracted fields are validated with **Zod**, flagging missing currency, unreadable totals, or line-item mismatches — users always review and edit before saving.
-- **Receipt Photo Viewer (P1):** Attached receipt images display inside the Expense Detail modal.
+### 3. Smart Split, Forecast & Gamification
+- **5-Step AI Receipt Scan Flow:** Capture/select a receipt photo → AI Processing (`gemini-helium` Interactions API, `store: false`) → Mandatory Review & Edit → **Split (`Equal`, `Custom`, `Percentage`, `By Item`)** → Confirm Expense. Also supports 3 built-in demo presets (*Clean USD*, *Blurry / Uncertain*, *JPY 0 decimals*).
+- **Receipt Photo Viewer (P1):** Attached compressed receipt images display inside the Expense Detail modal across devices.
 - **Multi-Currency Deterministic Splits (ISO 4217 Integer Minor Units):**
   - **Equal Split (P0):** Deterministic minor-unit remainder distribution.
   - **Custom Split (P0):** Fixed integer allocations validated against total.
-  - **Percentage Split (P1):** Basis-point Largest Remainder Method.
-  - **Item-Based Split (P1):** Assign individual receipt line items to roommates with proportional tax/rounding distribution.
-- **Expense Summary & Visual Charts (P1):** Currency-grouped total spend, paid vs. unpaid collection progress bars, and per-roommate share vs. paid bar charts.
+  - **Percentage Split (P1):** Basis-point Largest Remainder Method (works in both manual and scan flows).
+  - **Item-Based Split (P1):** Assign individual receipt line items to roommates with proportional tax/rounding distribution (works in both manual and scan flows).
+- **Insights & Forecast Tab:** Currency-grouped spending summary & collection charts, **30-Day Recurring Spend Forecast** (integer minor-unit projection + confidence + top recurring items), and **Roommate Gamification Leaderboard** (points & badges for completed chores, on-time finishes, paid shares, and payer verifications).
 - **Manual Payment Tracking + Payer Verification (P0 + P1):** Participants mark transfers as **Paid** (clearly labeled manual self-report, no bank verification), and payers/creators can optionally **Verify Receipt** (`creator_confirmed`), recorded in an auditable `confirmations[]` trail.
 
-### 4. Notifications & Activity
-- **Real-time Firebase Sync:** Live `onSnapshot` listeners sync room status, chores, expenses, and notifications across devices.
+### 4. AI Room Assistant & Push Notifications
+- **Room Chat & AI Room Assistant:** Segmented chat tab combining live roommate messaging with a Gemini-powered **AI Room Assistant** (`gemini-helium`, `store: false`) that reads room data strictly through allowlisted read-only tools (today's chores, your balance, pending payments, 30-day forecast) with deterministic offline fallback.
+- **Real-time Firebase Sync & Device Push Notifications:** Live `onSnapshot` listeners sync changes across devices, paired with mobile-safe **local/push notifications** (`expo-notifications`, Web no-op) for unread alerts and payment reminders.
 - **Smart Reminder Engine:** Sends `chore_due_soon` alerts (configurable window) and `payment_overdue` reminders **only to unpaid participants**, respecting reminder caps and cooldowns.
 - Room-wide append-only `activityLogs` timeline.
 
@@ -50,7 +53,8 @@ A global-first mobile shared-living platform for university and college students
 | Security Rules | `firestore.rules` (strict room-member isolation, default deny) & `storage.rules` |
 | State & Data | TanStack Query + React Context + Live Firestore `onSnapshot` |
 | Validation & Math | Zod + pure integer minor-unit ISO 4217 split engine (`BigInt`) |
-| AI Receipt Extraction | Gemini multimodal API (`gemini-helium`) via optional server endpoint + Demo presets |
+| AI Receipt & Assistant | Gemini Interactions API (`gemini-helium`, `store: false`) with offline fallback |
+| Notifications & Media | `expo-notifications` (mobile-safe local alerts) + `expo-image-manipulator` |
 | Testing | Vitest unit tests (`src/domain/__tests__/`) |
 
 ## Firestore Data Model
